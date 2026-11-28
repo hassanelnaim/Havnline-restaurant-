@@ -1,5 +1,5 @@
 import type { OrderWithItems, MenuItemWithModifiers } from "@/lib/database/types";
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, keptCents } from "@/lib/orders/sales";
 
 import { promotionPrefillHref } from "@/lib/analytics/promotionPrefill";
 
@@ -81,7 +81,7 @@ export function getSpecialSuggestions(
     occurrencesByWeekday[WEEKDAY_NAMES.indexOf(wd)] += 1;
   }
   for (const o of salesOrders) {
-    revenueByWeekday[weekdayIndex(o.created_at, timezone)] += o.total_cents;
+    revenueByWeekday[weekdayIndex(o.created_at, timezone)] += keptCents(o);
   }
 
   const avgByWeekday = revenueByWeekday.map((rev, i) => (occurrencesByWeekday[i] > 0 ? rev / occurrencesByWeekday[i] : 0));

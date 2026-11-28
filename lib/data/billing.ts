@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { getStripeClient } from "@/lib/billing/stripe";
 import { effectivePlatformFeeBps } from "@/lib/billing/platformFee";
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, keptCents } from "@/lib/orders/sales";
 import { localDayBoundsUtc } from "@/lib/format";
 import { safeTimezone } from "@/lib/business/timezone";
 import type { DbBusiness } from "@/lib/database/types";
@@ -109,19 +109,26 @@ async function loadMonth(business: DbBusiness): Promise<BillingOverview["month"]
   const admin = createAdminClient();
   const [callsRes, ordersRes] = await Promise.all([
     admin.from("calls").select("id", { count: "exact", head: true }).eq("business_id", business.id).gte("started_at", startIso),
-    admin.from("orders").select("status, payment_status, total_cents, amount_refunded_cents").eq("business_id", business.id).gte("created_at", startIso),
+    admin.from("orders").select("status, payment_status, payment_method, total_cents, amount_refunded_cents, cash_fee_cents, no_show_at").eq("business_id", business.id).gte("created_at", startIso),
   ]);
 
   const counted = (ordersRes.data || []).filter(countsTowardSales);
-  const salesCents = counted.reduce((s, o) => s + (o.total_cents || 0), 0);
-  // The fee only applies to orders paid by card through HavnLine.
-  const cardPaidCents = counted.filter((o) => o.payment_status === "paid").reduce((s, o) => s + (o.total_cents || 0), 0);
+  const salesCents = counted.reduce((s, o) => s + keptCents(o), 0);
+  // HavnLine's cut: the fee on what was paid by card through HavnLine, plus
+  // the 3% recorded on each cash order (lowered by cash refunds; none on a
+  // no-show or a cancelled order), which is what the nightly bill adds.
+  const cardPaidCents = counted
+    .filter((o) => o.payment_method !== "cash" && (o.payment_status === "paid" || o.payment_status === "partially_refunded"))
+    .reduce((s, o) => s + keptCents(o), 0);
+  const cashFeeCents = (ordersRes.data || [])
+    .filter((o) => o.payment_method === "cash" && o.status !== "cancelled" && o.status !== "building" && !o.no_show_at)
+    .reduce((s, o) => s + (o.cash_fee_cents || 0), 0);
   return {
     label,
     calls: callsRes.count || 0,
     orders: counted.length,
     salesCents,
-    feeCents: feeBps ? Math.round((cardPaidCents * feeBps) / 10_000) : 0,
+    feeCents: (feeBps ? Math.round((cardPaidCents * feeBps) / 10_000) : 0) + cashFeeCents,
     feeBps,
   };
 }

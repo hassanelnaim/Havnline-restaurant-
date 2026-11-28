@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getCurrentBusinessId } from "@/lib/supabase/business";
 import { getOrdersForDate } from "@/lib/data/orders";
 import { localDateKey } from "@/lib/format";
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, salesTotals } from "@/lib/orders/sales";
 import type { OrderWithItems } from "@/lib/database/types";
 
 async function requireBusinessId(): Promise<string> {
@@ -73,9 +73,7 @@ export async function getEndOfDaySummaryAction(dateKey: string): Promise<EndOfDa
     dateKey: effectiveDateKey,
     orderCount: salesOrders.length,
     cancelledCount,
-    grossCents: salesOrders.reduce((sum, o) => sum + o.total_cents, 0),
-    netCents: salesOrders.reduce((sum, o) => sum + o.subtotal_cents, 0),
-    taxCents: salesOrders.reduce((sum, o) => sum + o.tax_cents, 0),
+    ...salesTotals(salesOrders),
   };
 
   return { success: true, summary, orders };

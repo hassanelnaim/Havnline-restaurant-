@@ -5,7 +5,7 @@ import { getBusiness } from "@/lib/data/business";
 import { getCalls } from "@/lib/data/calls";
 import { getOrdersForBusiness, getOrdersWithItemsSince } from "@/lib/data/orders";
 import { getMenuForBusiness } from "@/lib/data/menu";
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, keptCents } from "@/lib/orders/sales";
 import { getSpecialSuggestions } from "@/lib/analytics/specialSuggestions";
 import { SalesCard } from "@/components/dashboard/sales-card";
 import { TopSellers } from "@/components/dashboard/top-sellers";
@@ -83,7 +83,7 @@ export default async function OverviewPage() {
   const todayBucket = salesData?.series.day[salesData.series.day.length - 1];
   const salesTodayCents = todayBucket && todayBucket.local.startsWith(todayInBizTz)
     ? todayBucket.totalCents
-    : ordersTodayList.filter(countsTowardSales).reduce((sum, o) => sum + o.total_cents, 0);
+    : ordersTodayList.filter(countsTowardSales).reduce((sum, o) => sum + keptCents(o), 0);
   const escalationsToday = calls.filter((c) => c.outcome === "escalated" && toBizDateString(c.started_at, timezone) === todayInBizTz).length;
 
 

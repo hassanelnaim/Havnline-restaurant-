@@ -3,7 +3,7 @@ import { getOrdersForDate } from "@/lib/data/orders";
 import { closeExpiredPayLinksQuietly } from "@/lib/billing/payExpiry";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { localDateKey } from "@/lib/format";
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, salesTotals } from "@/lib/orders/sales";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { OrdersClient } from "@/components/dashboard/orders-client";
 
@@ -40,9 +40,7 @@ export default async function OrdersPage() {
             dateKey: today,
             orderCount: salesOrders.length,
             cancelledCount: orders.filter((o) => o.status === "cancelled").length,
-            grossCents: salesOrders.reduce((sum, o) => sum + o.total_cents, 0),
-            netCents: salesOrders.reduce((sum, o) => sum + o.subtotal_cents, 0),
-            taxCents: salesOrders.reduce((sum, o) => sum + o.tax_cents, 0),
+            ...salesTotals(salesOrders),
           }}
           initialOrders={orders}
           printerAppConnected={Boolean(business.printer_app_paired_at)}

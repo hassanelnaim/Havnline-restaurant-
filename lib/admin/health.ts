@@ -416,6 +416,7 @@ const MIGRATIONS: { key: string; label: string }[] = [
   { key: "m050", label: "050 pause AI for updates" },
   { key: "m051", label: "051 ready times and AI page ordering rules" },
   { key: "m052", label: "052 cash at pickup and no-shows" },
+  { key: "m053", label: "053 sales count partly refunded orders" },
 ];
 
 export async function getSetupChecks(): Promise<SetupCheck[]> {

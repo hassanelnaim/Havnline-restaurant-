@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { renderEmailLayout } from "@/lib/email/templates";
 import { OPERATIONAL_SUBSCRIPTION_STATUSES } from "@/lib/billing/stripe";
 import { formatCents } from "@/lib/format";
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, keptCents } from "@/lib/orders/sales";
 import { fetchAllRows } from "@/lib/supabase/fetchAll";
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
@@ -109,8 +109,8 @@ export async function sendWeeklyDigestEmails(): Promise<DigestResult> {
         fetchAllRows<{ outcome: string | null }>((from, to) =>
           admin.from("calls").select("outcome").eq("business_id", business.id).gte("started_at", startIso).lt("started_at", endIso).order("id").range(from, to)
         ),
-        fetchAllRows<{ total_cents: number; status: string; payment_status: string }>((from, to) =>
-          admin.from("orders").select("total_cents, status, payment_status").eq("business_id", business.id).gte("created_at", startIso).lt("created_at", endIso).order("id").range(from, to)
+        fetchAllRows<{ total_cents: number; amount_refunded_cents: number | null; status: string; payment_status: string }>((from, to) =>
+          admin.from("orders").select("total_cents, amount_refunded_cents, status, payment_status").eq("business_id", business.id).gte("created_at", startIso).lt("created_at", endIso).order("id").range(from, to)
         ),
         admin.from("business_members").select("user_id").eq("business_id", business.id),
       ]);
@@ -131,7 +131,7 @@ export async function sendWeeklyDigestEmails(): Promise<DigestResult> {
       // lib/orders/sales.ts.
       const realOrders = (orders || []).filter((o) => o.status !== "building" && o.status !== "cancelled");
       const ordersCount = realOrders.length;
-      const salesCents = realOrders.filter(countsTowardSales).reduce((sum, o) => sum + (o.total_cents || 0), 0);
+      const salesCents = realOrders.filter(countsTowardSales).reduce((sum, o) => sum + keptCents(o), 0);
 
       const html = renderEmailLayout({
         preheader: `${callsCount} calls, ${ordersCount} orders, ${formatCents(salesCents)} in sales over the past 7 days at ${business.name}.`,

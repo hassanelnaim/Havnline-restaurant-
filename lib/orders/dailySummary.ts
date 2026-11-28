@@ -1,4 +1,4 @@
-import { countsTowardSales } from "@/lib/orders/sales";
+import { countsTowardSales, keptCents, salesTotals } from "@/lib/orders/sales";
 
 // Shared by every printer-app route that needs "this day's numbers"
 // (today-orders' header stats, the dashboard tab's day cards, and the
@@ -38,17 +38,12 @@ export function buildDailySummary(dateKey: string, orders: SummarizableOrder[]):
     dateKey,
     orderCount: salesOrders.length,
     cancelledCount: orders.filter((o) => o.status === "cancelled").length,
-    grossCents: salesOrders.reduce((sum, o) => sum + o.total_cents, 0),
-    netCents: salesOrders.reduce((sum, o) => sum + o.subtotal_cents, 0),
-    taxCents: salesOrders.reduce((sum, o) => sum + o.tax_cents, 0),
+    ...salesTotals(salesOrders),
     refundedCents: orders.reduce((sum, o) => sum + (o.amount_refunded_cents || 0), 0),
-    // Cash is what's in the drawer: after any cash given back. A partly
-    // refunded cash order still counts here (it isn't in salesOrders).
-    cashCents: orders
-      .filter((o) => o.payment_method === "cash" && o.status !== "building" && o.status !== "cancelled" && ["not_required", "paid", "partially_refunded"].includes(o.payment_status))
-      .reduce((sum, o) => sum + o.total_cents - (o.amount_refunded_cents || 0), 0),
+    // Cash is what's in the drawer: after any cash given back.
+    cashCents: salesOrders.filter((o) => o.payment_method === "cash").reduce((sum, o) => sum + keptCents(o), 0),
     cashOutstandingCents: salesOrders.filter((o) => o.payment_method === "cash" && !o.cash_collected_at).reduce((sum, o) => sum + o.total_cents, 0),
-    cardCents: salesOrders.filter((o) => o.payment_method !== "cash").reduce((sum, o) => sum + o.total_cents, 0),
+    cardCents: salesOrders.filter((o) => o.payment_method !== "cash").reduce((sum, o) => sum + keptCents(o), 0),
     noShowCount: orders.filter((o) => Boolean(o.no_show_at)).length,
   };
 }
