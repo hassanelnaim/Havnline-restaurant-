@@ -100,7 +100,12 @@ await scenario("sales card: Daily is today only; Weekly is this week with a bar 
   await p.waitForLoadState("networkidle");
   const big = () => p.getByTestId("sales-now").innerText();
   check((await big()) === $(today), `Daily big number ${await big()}, wanted today's ${$(today)}`);
-  check((await p.locator("main").innerText()).includes(`Yesterday\n${$(yesterday)}`) || (await p.locator("main").innerText()).includes($(yesterday)), "yesterday's total not shown");
+  const card = p.locator("div.rounded-2xl", { has: p.getByTestId("sales-now") });
+  const dayText = await card.innerText();
+  check(/Sales today/.test(dayText), "Daily heading isn't \"Sales today\"");
+  check(!dayText.includes($(yesterday)), "Daily shows yesterday's sales: " + dayText.replace(/\n/g, " ").slice(0, 300));
+  check(!/Yesterday/i.test(dayText), "Daily still compares with yesterday");
+  await p.screenshot({ path: (process.env.SIM_SHOTS || "/tmp") + "/sales-daily.png" });
   await p.getByRole("tab", { name: "Weekly" }).click();
   const isMonday = new Date().getDay() === 1;
   check((await big()) === $(isMonday ? today : today + yesterday), `Weekly big number ${await big()}`);

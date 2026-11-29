@@ -11,7 +11,7 @@ const NOW_LABEL: Record<SalesUnit, string> = { hour: "this hour", day: "today", 
 const PREV_LABEL: Record<SalesUnit, string> = { hour: "Last hour", day: "Yesterday", week: "Last week", month: "Last month" };
 const CHART_LABEL: Record<SalesUnit, string> = {
   hour: "Each hour, last 24 hours",
-  day: "Each day, last 14 days",
+  day: "Each hour today",
   week: "Each day this week",
   month: "Each month, last 12 months",
 };
@@ -72,7 +72,15 @@ export function SalesCard({ data }: { data: SalesData | null }) {
   // On a phone the chart scrolls sideways; start at the newest periods.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollLeft = el.scrollWidth;
+    if (!el) return;
+    // Today's hours and this week's days run into the future, so center the
+    // current bar instead of jumping to the empty end.
+    const now = el.querySelector<HTMLElement>("[data-now]");
+    if (!now) { el.scrollLeft = el.scrollWidth; return; }
+    el.scrollLeft = 0;
+    const box = el.getBoundingClientRect();
+    const bar = now.getBoundingClientRect();
+    el.scrollLeft = Math.max(0, bar.left - box.left - el.clientWidth / 2 + bar.width / 2);
   }, [unit, data]);
 
   // Re-run the server query every minute (and when the tab comes back into
@@ -104,8 +112,16 @@ export function SalesCard({ data }: { data: SalesData | null }) {
 
   // Weekly: one bar per day of this week, Monday to Sunday, each with what
   // it made on top. Days still to come are empty.
+  // Daily is today and nothing else: today's total, and its hours so far.
   const buckets: ChartBucket[] =
-    unit === "week" && current.local
+    unit === "day"
+      ? Array.from({ length: 24 }, (_, h) => {
+          const local = `${todayKey}T${String(h).padStart(2, "0")}:00:00`;
+          const hour = data.series.hour.find((b) => b.local === local);
+          const nowLocal = data.series.hour[data.series.hour.length - 1]?.local || "";
+          return { local, totalCents: hour?.totalCents || 0, orders: hour?.orders || 0, future: local > nowLocal };
+        })
+      : unit === "week" && current.local
       ? WEEKDAYS.map((name, i) => {
           const key = addDays(current.local.slice(0, 10), i);
           const day = data.series.day.find((b) => b.local.startsWith(key));
@@ -113,14 +129,18 @@ export function SalesCard({ data }: { data: SalesData | null }) {
         })
       : series;
   const max = Math.max(1, ...buckets.map((b) => b.totalCents));
-  const labelEvery = unit === "hour" ? 3 : 1;
-  const isNow = (b: ChartBucket, i: number) => (unit === "week" ? b.local.startsWith(todayKey) : i === buckets.length - 1);
+  const labelEvery = unit === "hour" || unit === "day" ? 3 : 1;
+  const nowHour = data.series.hour[data.series.hour.length - 1]?.local || "";
+  const isNow = (b: ChartBucket, i: number) => (unit === "week" ? b.local.startsWith(todayKey) : unit === "day" ? b.local === nowHour : i === buckets.length - 1);
+  // What one bar is: an hour on Hourly and Daily, a day on Weekly.
+  const barUnit: SalesUnit = unit === "day" ? "hour" : unit === "week" ? "day" : unit;
+  const busiest = unit === "day" ? buckets.reduce<ChartBucket | null>((best, b) => (b.totalCents > (best?.totalCents || 0) ? b : best), null) : null;
 
   return (
     <div className="rounded-2xl border border-border bg-card p-5 shadow-card sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-display text-[15px] font-semibold text-ink">Sales</h2>
+          <h2 className="font-display text-[15px] font-semibold text-ink">{unit === "day" ? "Sales today" : "Sales"}</h2>
           <p className="mt-0.5 text-[12px] text-text-faint">{CHART_LABEL[unit]}</p>
         </div>
         <div role="tablist" aria-label="Sales timeframe" className="inline-flex rounded-lg border border-border bg-paper p-0.5">
@@ -145,13 +165,29 @@ export function SalesCard({ data }: { data: SalesData | null }) {
 
       {/* Figures strip */}
       <div className="mt-4 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2">
-        <div className="bg-paper px-4 py-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">{PREV_LABEL[unit]}</div>
-          <div className="mt-1 text-[15px] font-semibold text-ink">
-            {dollars(prior?.totalCents || 0)}
-            <span className="ml-1.5 text-[12px] font-normal text-text-faint">{prior?.orders || 0} order{prior?.orders === 1 ? "" : "s"}</span>
+        {unit === "day" ? (
+          <div className="bg-paper px-4 py-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Busiest hour today</div>
+            <div className="mt-1 text-[15px] font-semibold text-ink">
+              {busiest ? (
+                <>
+                  {bucketLabel("hour", busiest.local).replace(/([ap])$/, " $1m").toUpperCase()}
+                  <span className="ml-1.5 text-[12px] font-normal text-text-faint">{dollars(busiest.totalCents)}</span>
+                </>
+              ) : (
+                <span className="text-[14px] font-medium text-text-muted">No sales yet today</span>
+              )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="bg-paper px-4 py-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">{PREV_LABEL[unit]}</div>
+            <div className="mt-1 text-[15px] font-semibold text-ink">
+              {dollars(prior?.totalCents || 0)}
+              <span className="ml-1.5 text-[12px] font-normal text-text-faint">{prior?.orders || 0} order{prior?.orders === 1 ? "" : "s"}</span>
+            </div>
+          </div>
+        )}
         <div className="bg-paper px-4 py-3">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Average order {NOW_LABEL[unit]}</div>
           <div className="mt-1 text-[15px] font-semibold text-ink">{dollars(avgOrderCents)}</div>
@@ -171,7 +207,8 @@ export function SalesCard({ data }: { data: SalesData | null }) {
                   type="button"
                   key={b.local}
                   role="listitem"
-                  aria-label={bucketDescription(unit === "week" ? "day" : unit, b)}
+                  data-now={inProgress && unit !== "hour" && unit !== "month" ? "" : undefined}
+                  aria-label={bucketDescription(barUnit, b)}
                   onClick={() => setSelected(isSelected ? null : b.local)}
                   className="relative flex h-full min-w-0 flex-1 flex-col justify-end focus:outline-none"
                 >
@@ -194,10 +231,10 @@ export function SalesCard({ data }: { data: SalesData | null }) {
           <div className="mt-1.5 flex gap-1.5">
             {buckets.map((b, i) => {
               const inProgress = isNow(b, i);
-              const show = (buckets.length - 1 - i) % labelEvery === 0;
+              const show = unit === "day" ? i % labelEvery === 0 || inProgress : (buckets.length - 1 - i) % labelEvery === 0;
               return (
                 <div key={b.local} className="min-w-0 flex-1 text-center">
-                  <div className={`truncate text-[10.5px] ${selected === b.local ? "font-semibold text-ink" : "text-text-faint"}`}>{b.label ? `${b.label} ${bucketLabel("day", b.local).split(" ")[1]}` : show ? bucketLabel(unit, b.local) : ""}</div>
+                  <div className={`truncate text-[10.5px] ${selected === b.local ? "font-semibold text-ink" : "text-text-faint"}`}>{b.label ? `${b.label} ${bucketLabel("day", b.local).split(" ")[1]}` : show ? bucketLabel(barUnit, b.local) : ""}</div>
                   {inProgress && <div className="text-[9.5px] font-medium uppercase tracking-wide text-brand">so far</div>}
                 </div>
               );
@@ -208,9 +245,9 @@ export function SalesCard({ data }: { data: SalesData | null }) {
 
       {selected && (() => {
         const b = buckets.find((x) => x.local === selected);
-        return b ? <p className="mt-3 text-[12.5px] text-text-muted">{bucketDescription(unit === "week" ? "day" : unit, b)}</p> : null;
+        return b ? <p className="mt-3 text-[12.5px] text-text-muted">{bucketDescription(barUnit, b)}</p> : null;
       })()}
-      <p className="mt-3 text-[11px] text-text-faint">Only paid orders count, after any refunds. The striped bar is {NOW_LABEL[unit] === "this week" ? "today" : NOW_LABEL[unit]}, still filling in.</p>
+      <p className="mt-3 text-[11px] text-text-faint">Only paid orders count, after any refunds. The striped bar is {NOW_LABEL[barUnit]}, still filling in.</p>
     </div>
   );
 }
