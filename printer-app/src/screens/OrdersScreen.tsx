@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, TouchableOpacity, FlatList, RefreshControl, StyleSheet, ActivityIndicator } from "react-native";
 import { fetchTodayOrders, closeCashOrder, TodayOrder, MoneyActionType, MoneyActionResult, DashboardDay } from "../lib/api";
+import { CashTenderModal } from "../components/CashTenderModal";
 import { MoneyActionModal, MoneyActionToken } from "../components/MoneyActionModal";
 import { AddItemModal } from "../components/AddItemModal";
 import { AddSpecialModal } from "../components/AddSpecialModal";
@@ -174,6 +175,14 @@ function OrderDetail({ order, deviceToken, moneyActionToken, onTokenAcquired, on
   const [cashBusy, setCashBusy] = useState(false);
   const [confirmNoShow, setConfirmNoShow] = useState(false);
   const [cashError, setCashError] = useState<string | null>(null);
+  const [takingCash, setTakingCash] = useState(false);
+
+  function handleCashPaid(givenCents: number, changeCents: number) {
+    setTakingCash(false);
+    setActionMessage(changeCents > 0 ? `Paid ${formatCents(givenCents)} in cash. Change: ${formatCents(changeCents)}.` : "Paid in cash, no change.");
+    onOrderChanged();
+    setTimeout(() => setActionMessage(null), 6000);
+  }
 
   async function cashAction(action: "paid" | "no_show") {
     setCashBusy(true);
@@ -235,7 +244,7 @@ function OrderDetail({ order, deviceToken, moneyActionToken, onTokenAcquired, on
             </>
           ) : (
             <View style={styles.actionRow}>
-              <TouchableOpacity style={styles.paidCashButton} disabled={cashBusy} onPress={() => cashAction("paid")}>
+              <TouchableOpacity style={styles.paidCashButton} disabled={cashBusy} onPress={() => { setCashError(null); setTakingCash(true); }}>
                 <Text style={styles.actionButtonText}>{cashBusy ? "Saving…" : "Paid in cash"}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.actionButton} disabled={cashBusy} onPress={() => setConfirmNoShow(true)}>
@@ -245,6 +254,21 @@ function OrderDetail({ order, deviceToken, moneyActionToken, onTokenAcquired, on
           )}
           {cashError && <Text style={styles.error}>{cashError}</Text>}
         </View>
+      )}
+      {takingCash && (
+        <CashTenderModal
+          deviceToken={deviceToken}
+          orderId={order.id}
+          customerName={order.customer_name}
+          dueCents={order.total_cents - (order.amount_refunded_cents || 0)}
+          onClose={() => setTakingCash(false)}
+          onPaid={handleCashPaid}
+        />
+      )}
+      {isCash && typeof order.cash_tendered_cents === "number" && (
+        <Text style={styles.cashGiven}>
+          Cash given {formatCents(order.cash_tendered_cents)} · change {formatCents(order.cash_change_cents || 0)}
+        </Text>
       )}
       {canMoveMoney && (
         <View style={styles.actionRow}>
@@ -355,6 +379,7 @@ function OrderDetail({ order, deviceToken, moneyActionToken, onTokenAcquired, on
 }
 
 const styles = StyleSheet.create({
+  cashGiven: { color: "#8FD9A8", fontSize: 13, marginTop: 8 },
   container: { flex: 1, backgroundColor: "#0B1220", padding: 20 },
   header: { marginBottom: 16, marginTop: 8 },
   title: { fontSize: 22, fontWeight: "700", color: "#fff" },

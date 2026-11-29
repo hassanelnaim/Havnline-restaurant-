@@ -16,7 +16,12 @@ export interface CashActionResult {
   error?: string;
 }
 
-export async function closeCashOrder(businessId: string, orderId: string, action: CashAction): Promise<CashActionResult> {
+/**
+ * `tenderedCents`: the cash the customer handed over, from the tablet's
+ * Paid in cash screen. Optional (older tablets don't send it). When given
+ * it has to cover what's due, and it's saved with the change.
+ */
+export async function closeCashOrder(businessId: string, orderId: string, action: CashAction, tenderedCents?: number): Promise<CashActionResult> {
   const admin = createAdminClient();
   const { data: order, error } = await admin.from("orders").select("*").eq("id", orderId).eq("business_id", businessId).maybeSingle();
   if (error || !order) return { success: false, error: "Order not found." };
@@ -26,13 +31,20 @@ export async function closeCashOrder(businessId: string, orderId: string, action
 
   const now = new Date().toISOString();
   if (action === "paid") {
-    const { data, error: updateError } = await admin
-      .from("orders")
-      .update({ payment_status: "paid", cash_collected_at: now })
-      .eq("id", orderId)
-      .eq("payment_status", "not_required")
-      .neq("status", "cancelled")
-      .select("id");
+    const due = order.total_cents - (order.amount_refunded_cents || 0);
+    if (tenderedCents !== undefined && (!Number.isInteger(tenderedCents) || tenderedCents < due)) {
+      return { success: false, error: `That's less than the $${(due / 100).toFixed(2)} due.` };
+    }
+    const paid = { payment_status: "paid", cash_collected_at: now };
+    const withCash = tenderedCents === undefined ? paid : { ...paid, cash_tendered_cents: tenderedCents, cash_change_cents: tenderedCents - due };
+    const close = (fields: Record<string, unknown>) =>
+      admin.from("orders").update(fields).eq("id", orderId).eq("payment_status", "not_required").neq("status", "cancelled").select("id");
+    let { data, error: updateError } = await close(withCash);
+    // Before migration 054 the cash-given columns don't exist: still close the order.
+    if (updateError && withCash !== paid && /cash_tendered_cents|cash_change_cents|column/i.test(updateError.message || "")) {
+      console.warn("[cash] cash given not saved (run migration 054):", updateError.message);
+      ({ data, error: updateError } = await close(paid));
+    }
     if (updateError) return { success: false, error: "Couldn't save that. Try again." };
     if (!data?.length) return { success: false, error: "This order changed a moment ago. Refresh and try again." };
     return { success: true };

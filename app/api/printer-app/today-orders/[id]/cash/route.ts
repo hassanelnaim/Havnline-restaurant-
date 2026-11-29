@@ -13,7 +13,7 @@ function bearerToken(request: NextRequest): string | null {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * POST /api/printer-app/today-orders/[id]/cash  { action: "paid" | "no_show" }
+ * POST /api/printer-app/today-orders/[id]/cash  { action: "paid" | "no_show", tenderedCents? }
  *
  * The tablet's "Paid in cash" and "No-show" buttons on a cash-at-pickup
  * order. Device auth only, no PIN: taking the customer's cash is the
@@ -27,7 +27,11 @@ async function handlePOST(request: NextRequest, ctx: { params: Promise<{ id: str
   const body = await request.json().catch(() => null);
   const action = body?.action === "paid" || body?.action === "no_show" ? body.action : null;
   if (!action) return NextResponse.json({ success: false, error: "Unknown action." }, { status: 400 });
-  const result = await closeCashOrder(device.businessId, id, action);
+  const tendered = body?.tenderedCents;
+  if (tendered !== undefined && (typeof tendered !== "number" || !Number.isInteger(tendered) || tendered < 0 || tendered > 1_000_000)) {
+    return NextResponse.json({ success: false, error: "Enter the cash given." }, { status: 400 });
+  }
+  const result = await closeCashOrder(device.businessId, id, action, tendered);
   return NextResponse.json(result, { status: result.success ? 200 : 409 });
 }
 

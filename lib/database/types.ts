@@ -253,6 +253,9 @@ export interface DbOrder {
   no_show_at?: ISODateTime | null;
   /** HavnLine's fee on a cash order, and when it was added to the monthly invoice. */
   cash_fee_cents?: number | null;
+  // Migration 054: cash handed over at pickup, and the change given back.
+  cash_tendered_cents?: number | null;
+  cash_change_cents?: number | null;
   cash_fee_billed_at?: ISODateTime | null;
   cash_fee_invoice_item?: string | null;
   amount_refunded_cents: number;

@@ -126,6 +126,8 @@ export interface TodayOrder {
   payment_method?: "card" | "cash" | null;
   cash_collected_at?: string | null;
   no_show_at?: string | null;
+  cash_tendered_cents?: number | null;
+  cash_change_cents?: number | null;
 }
 
 export interface TodayOrdersResult {
@@ -146,11 +148,11 @@ export async function fetchTodayOrders(deviceToken: string): Promise<TodayOrders
 // "Paid in cash" when the customer pays at the counter, "No-show" when
 // nobody comes for it. No PIN: it's the everyday end of a cash order.
 
-export async function closeCashOrder(deviceToken: string, orderId: string, action: "paid" | "no_show"): Promise<SimpleResult> {
+export async function closeCashOrder(deviceToken: string, orderId: string, action: "paid" | "no_show", tenderedCents?: number): Promise<SimpleResult> {
   return safeFetchJson<SimpleResult>(`${API_BASE_URL}/api/printer-app/today-orders/${orderId}/cash`, {
     method: "POST",
     headers: { Authorization: `Bearer ${deviceToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ action }),
+    body: JSON.stringify(tenderedCents === undefined ? { action } : { action, tenderedCents }),
   });
 }
 

@@ -201,6 +201,14 @@ export function OrdersClient({
                       <div className="text-text-muted">Note: {order.special_instructions}</div>
                     </>
                   )}
+                  {typeof order.cash_tendered_cents === "number" && (
+                    <>
+                      <div className="my-2 border-t border-dashed border-border" />
+                      <div className="text-text-muted" data-testid="cash-given">
+                        Cash given ${(order.cash_tendered_cents / 100).toFixed(2)} · change ${((order.cash_change_cents || 0) / 100).toFixed(2)}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {order.submit_error && (

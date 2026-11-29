@@ -88,6 +88,8 @@ async function handleGET(request: NextRequest) {
     payment_method: order.payment_method ?? null,
     cash_collected_at: order.cash_collected_at ?? null,
     no_show_at: order.no_show_at ?? null,
+    cash_tendered_cents: order.cash_tendered_cents ?? null,
+    cash_change_cents: order.cash_change_cents ?? null,
     customer_name: order.customer_name,
     phone: order.phone,
     subtotal_cents: order.subtotal_cents,
