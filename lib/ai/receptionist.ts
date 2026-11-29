@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { loadBusinessContext } from "./context";
 import { runTurn, type ConversationMessage, type RunTurnResult } from "./claude";
 import { TOOL_HANDLERS, type ToolContext } from "./tools";
+import { amountsIn, correctPrices, knownPrices } from "./priceCheck";
 import { allergiesOnCall, allergyFromSpeech, askedAboutAllergy, findAllergyMentions, headsUpLine, unsaidMentions, type AllergyMention } from "./allergyCheck";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { loadCurrentOrder } from "./orderState";
@@ -255,6 +256,10 @@ export async function handleTurn(
     // note_allergy or left the warning out of its reply.
     result = await ensureAllergyHandled(result, allergyThisTurn, toolCtx);
 
+    // Every price the caller is about to hear is checked against the real
+    // ones (lib/ai/priceCheck.ts); a wrong one is fixed or left out.
+    result = await ensurePricesRight(result, toolCtx);
+
     // The caller must hear that the order only goes to the kitchen once
     // they pay the texted link. The model is told to say it, but if a reply
     // after a successful order leaves it out, it's added here so it can't
@@ -376,4 +381,21 @@ function parseMentionLine(line: string): AllergyMention | null {
   if (!m) return null;
   const found = findAllergyMentions(m[3], [{ name: m[1], description: m[2] }]);
   return found[0] || null;
+}
+
+async function ensurePricesRight(result: RunTurnResult, toolCtx: ToolContext): Promise<RunTurnResult> {
+  if (!amountsIn(result.reply).length) return result;
+  try {
+    const known = await knownPrices(toolCtx.context, toolCtx.callId, {
+      toolResults: result.toolCalls.map((t) => t.result),
+      callerWords: toolCtx.recentWords?.customer || [],
+    });
+    const checked = correctPrices(result.reply, known);
+    if (!checked.changed) return result;
+    console.warn(`[price check] call ${toolCtx.callId}: ${checked.wrong.map((w) => `said ${w.said}${w.fixedTo ? `, fixed to ${w.fixedTo}` : ", sentence left out"}`).join("; ")}`);
+    return { ...result, reply: checked.reply };
+  } catch (err) {
+    console.error("[price check] failed; reply left as is:", err);
+    return result;
+  }
 }

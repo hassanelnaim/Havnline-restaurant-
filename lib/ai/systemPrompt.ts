@@ -5,6 +5,7 @@ import { isBusinessOpenNow, nextOpenTimeText, formatTimeForSpeech, localDateKeyN
 import { closedDatesOf } from "./context";
 import { buildCategoryFamilies, isComboLike } from "@/lib/menu/similarItems";
 import { isSizeGroup } from "@/lib/menu/sizes";
+import { comboPriceNowCents, isComboGroup } from "@/lib/menu/combo";
 import { describeTimePricing, quoteItemPrice, isPromotionActiveNow, describeSchedule, describeDiscount } from "@/lib/business/pricing";
 
 const PERSONALITY_COPY: Record<string, string> = {
@@ -35,6 +36,15 @@ export function buildSystemPrompt(ctx: BusinessContext, channel: "test" | "phone
     .map((key) => `- ${RESPONSIBILITY_COPY[key]}`)
     .join("\n");
 
+  // The combo's full price, worked out here (lib/menu/combo.ts) so the AI
+  // never adds an item and a "+$" in its head. A launch test had it quote
+  // $12.99 for a $14.99 combo.
+  const comboLine = (item: (typeof menu)[number], option: { name: string; price_delta_cents: number }, quote: ReturnType<typeof quoteItemPrice>) => {
+    const sizes = item.modifier_groups.find(isSizeGroup)?.modifiers || [];
+    const price = (sizeDelta = 0) => `$${(comboPriceNowCents(item, option.price_delta_cents, quote, sizeDelta) / 100).toFixed(2)}`;
+    const total = sizes.length ? sizes.map((m) => `${m.name} ${price(m.price_delta_cents)}`).join(", ") : price();
+    return `Combo (optional, pick 0-1): "${option.name}". As a combo the ${item.name} is ${total} in total. Quote exactly that combo price; never add it up yourself.`;
+  };
   const describeItem = (item: (typeof menu)[number]) => {
           const schedule = describeTimePricing(item);
           const quote = quoteItemPrice(item, activePromotions, business.timezone);
@@ -45,7 +55,9 @@ export function buildSystemPrompt(ctx: BusinessContext, channel: "test" | "phone
             ? "\n  " +
               item.modifier_groups
                 .map((g) =>
-                  isSizeGroup(g)
+                  isComboGroup(g) && g.modifiers[0]
+                    ? comboLine(item, g.modifiers[0], quote)
+                    : isSizeGroup(g)
                     ? `Size (required, always ask which size; pick 1): ${g.modifiers.map((m) => `${m.name} $${(currentPrice + m.price_delta_cents / 100).toFixed(2)}`).join(", ")}`
                     : `${g.name}${g.is_required ? " (required" : " (optional"}, pick ${g.min_select}-${g.max_select}): ${g.modifiers.map((m) => `${m.name}${m.price_delta_cents ? ` (+$${(m.price_delta_cents / 100).toFixed(2)})` : ""}`).join(", ")}`
                 )

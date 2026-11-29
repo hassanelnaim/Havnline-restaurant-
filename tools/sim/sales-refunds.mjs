@@ -91,6 +91,30 @@ await scenario("sales: Billing page counts kept sales; fee = card fee + recorded
   note(`fee bps ${b.platform_fee_bps}, cash fee ${cash.cash_fee_cents}`);
 });
 
+await scenario("sales card: Daily is today only; Weekly is this week with a bar per day", async () => {
+  // Move the cash order to yesterday (still this week unless today is Monday).
+  await sql("update orders set created_at = created_at - interval '1 day' where id=$1", [cashOrder.id]);
+  const today = partCard.total_cents - 500, yesterday = cashOrder.total_cents - 100;
+  const p = R.page;
+  await p.goto(APP + "/dashboard");
+  await p.waitForLoadState("networkidle");
+  const big = () => p.getByTestId("sales-now").innerText();
+  check((await big()) === $(today), `Daily big number ${await big()}, wanted today's ${$(today)}`);
+  check((await p.locator("main").innerText()).includes(`Yesterday\n${$(yesterday)}`) || (await p.locator("main").innerText()).includes($(yesterday)), "yesterday's total not shown");
+  await p.getByRole("tab", { name: "Weekly" }).click();
+  const isMonday = new Date().getDay() === 1;
+  check((await big()) === $(isMonday ? today : today + yesterday), `Weekly big number ${await big()}`);
+  const bars = await p.locator('[aria-label="Sales per week"] [role=listitem]').count();
+  check(bars === 7, "weekly bars " + bars);
+  const labels = await p.locator('[aria-label="Sales per week"]').locator("xpath=..").innerText();
+  check(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].every((d) => labels.includes(d)), "weekday labels: " + labels.replace(/\n/g, " "));
+  check(labels.includes($(today)), "today's bar has no amount on top");
+  await p.screenshot({ path: (process.env.SIM_SHOTS || "/tmp") + "/sales-weekly.png" });
+  await p.getByRole("tab", { name: "Hourly" }).click();
+  await p.getByRole("tab", { name: "Monthly" }).click();
+  note("monthly big " + (await big()));
+});
+
 const fails = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - fails}/${results.length} passed`);
 await browser.close();

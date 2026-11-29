@@ -2,16 +2,29 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { compactDollars, percentChange, type SalesBucket, type SalesData, type SalesUnit } from "@/lib/analytics/shared";
+import { compactDollars, type SalesBucket, type SalesData, type SalesUnit } from "@/lib/analytics/shared";
 
 const LABELS: Record<SalesUnit, string> = { hour: "Hourly", day: "Daily", week: "Weekly", month: "Monthly" };
-const SPANS: Record<SalesUnit, string> = {
-  hour: "24 hours",
-  day: "14 days",
-  week: "8 weeks",
-  month: "12 months",
+// The big number is always the period you're in right now (this hour,
+// today, this week, this month), never the whole chart added up.
+const NOW_LABEL: Record<SalesUnit, string> = { hour: "this hour", day: "today", week: "this week", month: "this month" };
+const PREV_LABEL: Record<SalesUnit, string> = { hour: "Last hour", day: "Yesterday", week: "Last week", month: "Last month" };
+const CHART_LABEL: Record<SalesUnit, string> = {
+  hour: "Each hour, last 24 hours",
+  day: "Each day, last 14 days",
+  week: "Each day this week",
+  month: "Each month, last 12 months",
 };
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+type ChartBucket = SalesBucket & { future?: boolean; label?: string };
+
+/** "YYYY-MM-DD" plus n days, as plain calendar dates. */
+function addDays(dateKey: string, n: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const REFRESH_MS = 60_000;
 // On a narrow screen 24 bars can't each fit a money label, so the chart
@@ -81,21 +94,34 @@ export function SalesCard({ data }: { data: SalesData | null }) {
     );
   }
 
-  const buckets = data.series[unit];
-  const total = buckets.reduce((s, b) => s + b.totalCents, 0);
-  const orders = buckets.reduce((s, b) => s + b.orders, 0);
+  const series = data.series[unit];
+  const current = series[series.length - 1] || { local: "", totalCents: 0, orders: 0 };
+  const prior = series[series.length - 2] || null;
+  const total = current.totalCents;
+  const orders = current.orders;
   const avgOrderCents = orders > 0 ? Math.round(total / orders) : 0;
-  const previous = data.previous[unit];
-  const change = percentChange(total, previous.totalCents);
+  const todayKey = (data.series.day[data.series.day.length - 1]?.local || "").slice(0, 10);
+
+  // Weekly: one bar per day of this week, Monday to Sunday, each with what
+  // it made on top. Days still to come are empty.
+  const buckets: ChartBucket[] =
+    unit === "week" && current.local
+      ? WEEKDAYS.map((name, i) => {
+          const key = addDays(current.local.slice(0, 10), i);
+          const day = data.series.day.find((b) => b.local.startsWith(key));
+          return { local: `${key}T00:00:00`, totalCents: day?.totalCents || 0, orders: day?.orders || 0, future: key > todayKey, label: name };
+        })
+      : series;
   const max = Math.max(1, ...buckets.map((b) => b.totalCents));
   const labelEvery = unit === "hour" ? 3 : 1;
+  const isNow = (b: ChartBucket, i: number) => (unit === "week" ? b.local.startsWith(todayKey) : i === buckets.length - 1);
 
   return (
     <div className="rounded-2xl border border-border bg-card p-5 shadow-card sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-display text-[15px] font-semibold text-ink">Sales</h2>
-          <p className="mt-0.5 text-[12px] text-text-faint">Last {SPANS[unit]}</p>
+          <p className="mt-0.5 text-[12px] text-text-faint">{CHART_LABEL[unit]}</p>
         </div>
         <div role="tablist" aria-label="Sales timeframe" className="inline-flex rounded-lg border border-border bg-paper p-0.5">
           {(Object.keys(LABELS) as SalesUnit[]).map((u) => (
@@ -113,26 +139,21 @@ export function SalesCard({ data }: { data: SalesData | null }) {
       </div>
 
       <div className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <div className="font-display text-[32px] font-semibold leading-none text-ink">{dollars(total)}</div>
-        <div className="text-[13px] text-text-muted">{orders} paid order{orders === 1 ? "" : "s"}</div>
+        <div className="font-display text-[32px] font-semibold leading-none text-ink" data-testid="sales-now">{dollars(total)}</div>
+        <div className="text-[13px] text-text-muted">{orders} paid order{orders === 1 ? "" : "s"} {NOW_LABEL[unit]}</div>
       </div>
 
       {/* Figures strip */}
       <div className="mt-4 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2">
         <div className="bg-paper px-4 py-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">vs previous {SPANS[unit]}</div>
-          {change === null ? (
-            <div className="mt-1 text-[14px] font-medium text-text-muted">{previous.totalCents === 0 ? "No sales before this" : "—"}</div>
-          ) : (
-            <div className={`mt-1 flex items-center gap-1 text-[15px] font-semibold ${change > 0 ? "text-success" : change < 0 ? "text-danger" : "text-text-muted"}`}>
-              {change > 0 ? <ArrowUpRight className="h-4 w-4" /> : change < 0 ? <ArrowDownRight className="h-4 w-4" /> : null}
-              {change > 0 ? "+" : ""}{change}%
-              <span className="ml-1 text-[12px] font-normal text-text-faint">(was {dollars(previous.totalCents)})</span>
-            </div>
-          )}
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">{PREV_LABEL[unit]}</div>
+          <div className="mt-1 text-[15px] font-semibold text-ink">
+            {dollars(prior?.totalCents || 0)}
+            <span className="ml-1.5 text-[12px] font-normal text-text-faint">{prior?.orders || 0} order{prior?.orders === 1 ? "" : "s"}</span>
+          </div>
         </div>
         <div className="bg-paper px-4 py-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Average order</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-text-faint">Average order {NOW_LABEL[unit]}</div>
           <div className="mt-1 text-[15px] font-semibold text-ink">{dollars(avgOrderCents)}</div>
         </div>
       </div>
@@ -142,7 +163,7 @@ export function SalesCard({ data }: { data: SalesData | null }) {
         <div style={{ minWidth: buckets.length * MIN_COLUMN_PX }}>
           <div className="flex h-52 items-end gap-1.5 border-b border-border pt-7" role="list" aria-label={`Sales per ${unit}`}>
             {buckets.map((b, i) => {
-              const inProgress = i === buckets.length - 1;
+              const inProgress = isNow(b, i);
               const pct = b.totalCents === 0 ? 0 : Math.max(4, Math.round((b.totalCents / max) * 100));
               const isSelected = selected === b.local;
               return (
@@ -150,7 +171,7 @@ export function SalesCard({ data }: { data: SalesData | null }) {
                   type="button"
                   key={b.local}
                   role="listitem"
-                  aria-label={bucketDescription(unit, b)}
+                  aria-label={bucketDescription(unit === "week" ? "day" : unit, b)}
                   onClick={() => setSelected(isSelected ? null : b.local)}
                   className="relative flex h-full min-w-0 flex-1 flex-col justify-end focus:outline-none"
                 >
@@ -158,11 +179,13 @@ export function SalesCard({ data }: { data: SalesData | null }) {
                     className={`relative w-full rounded-t-md transition-all ${b.totalCents === 0 ? "bg-transparent" : inProgress ? "" : "bg-gradient-to-t from-brand-light to-brand"} ${isSelected ? "ring-2 ring-brand-dark ring-offset-1" : ""}`}
                     style={{ height: `${pct}%`, ...(inProgress && b.totalCents > 0 ? IN_PROGRESS_STYLE : {}) }}
                   >
-                    <span
-                      className={`absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold ${b.totalCents === 0 ? "text-text-faint/70" : "text-brand-dark"}`}
-                    >
-                      {compactDollars(b.totalCents)}
-                    </span>
+                    {!b.future && (
+                      <span
+                        className={`absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold ${b.totalCents === 0 ? "text-text-faint/70" : "text-brand-dark"}`}
+                      >
+                        {unit === "week" ? dollars(b.totalCents) : compactDollars(b.totalCents)}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -170,11 +193,11 @@ export function SalesCard({ data }: { data: SalesData | null }) {
           </div>
           <div className="mt-1.5 flex gap-1.5">
             {buckets.map((b, i) => {
-              const inProgress = i === buckets.length - 1;
+              const inProgress = isNow(b, i);
               const show = (buckets.length - 1 - i) % labelEvery === 0;
               return (
                 <div key={b.local} className="min-w-0 flex-1 text-center">
-                  <div className={`truncate text-[10.5px] ${selected === b.local ? "font-semibold text-ink" : "text-text-faint"}`}>{show ? bucketLabel(unit, b.local) : ""}</div>
+                  <div className={`truncate text-[10.5px] ${selected === b.local ? "font-semibold text-ink" : "text-text-faint"}`}>{b.label ? `${b.label} ${bucketLabel("day", b.local).split(" ")[1]}` : show ? bucketLabel(unit, b.local) : ""}</div>
                   {inProgress && <div className="text-[9.5px] font-medium uppercase tracking-wide text-brand">so far</div>}
                 </div>
               );
@@ -185,9 +208,9 @@ export function SalesCard({ data }: { data: SalesData | null }) {
 
       {selected && (() => {
         const b = buckets.find((x) => x.local === selected);
-        return b ? <p className="mt-3 text-[12.5px] text-text-muted">{bucketDescription(unit, b)}</p> : null;
+        return b ? <p className="mt-3 text-[12.5px] text-text-muted">{bucketDescription(unit === "week" ? "day" : unit, b)}</p> : null;
       })()}
-      <p className="mt-3 text-[11px] text-text-faint">Only paid orders count. The striped bar is the current period and is still filling in.</p>
+      <p className="mt-3 text-[11px] text-text-faint">Only paid orders count, after any refunds. The striped bar is {NOW_LABEL[unit] === "this week" ? "today" : NOW_LABEL[unit]}, still filling in.</p>
     </div>
   );
 }

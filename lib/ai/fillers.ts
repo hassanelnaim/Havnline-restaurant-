@@ -148,9 +148,10 @@ const FAREWELL_WORDS: ReadonlySet<string> = new Set([
   "appreciate", "it", "so", "much", "very", "a", "lot", "have", "good", "great", "night", "day", "evening",
   "one", "take", "care", "see", "later", "too", "same", "yes", "yeah", "yep", "no", "nope", "that's", "all",
   "thats", "is", "everything", "nothing", "else", "i'm", "im", "done", "set", "we're", "were", "bye-bye",
+  "nice", "wonderful", "appreciated", "sounds", "and", "you're", "youre", "the", "best", "again", "now",
 ]);
 const FAREWELL_TRIGGERS: ReadonlySet<string> = new Set(["thanks", "thank", "bye", "goodbye", "appreciate", "care", "later"]);
-const MAX_FAREWELL_WORDS = 8;
+const MAX_FAREWELL_WORDS = 10;
 
 // What the caller hears when an order has just been placed and they
 // have nothing more to say, and how long the line stays open for one
@@ -158,6 +159,20 @@ const MAX_FAREWELL_WORDS = 8;
 // is just dead air before a hang-up).
 export const POST_ORDER_GOODBYE = "Thanks for ordering. Goodbye!";
 export const POST_ORDER_LISTEN_SECONDS = 4;
+
+/**
+ * True when the AI's reply ends the call: its last sentence says goodbye
+ * ("Thanks for calling, goodbye!", "Have a great night!") and asks nothing.
+ * The call is hung up right after it's said, instead of waiting out the
+ * silence and asking "Are you still there?".
+ */
+export function isClosingReply(reply: string): boolean {
+  const sentences = reply.trim().match(/(?:[^.!?]|\.(?=\d))+[.!?]*/g) || [];
+  const last = (sentences[sentences.length - 1] || "").trim();
+  if (!last || last.endsWith("?")) return false;
+  if (/\b(if you|anything else|let me know|still there|hold on|one moment|just a moment)\b/i.test(last)) return false;
+  return /\b(good ?bye|bye(?:[- ]bye)?|have a (?:great|good|nice|wonderful|lovely) (?:day|night|evening|one|weekend)|take care)\b/i.test(last);
+}
 
 export function isFarewell(text: string): boolean {
   const words = wordsOf(text);

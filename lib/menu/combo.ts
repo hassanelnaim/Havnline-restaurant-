@@ -31,3 +31,32 @@ export function readCombo(item: { price_cents: number; modifier_groups: GroupLik
   const m = option.name.match(/\(([^)]*)\)\s*$/);
   return { comboPriceCents: item.price_cents + option.price_delta_cents, comesWith: m ? m[1] : "" };
 }
+
+/**
+ * What the combo option adds to the order RIGHT NOW. The combo price is the
+ * one the owner set (item price + option), and it stays that price while
+ * the item's special price is running: the special lowers the item on its
+ * own, not the combo. So during a special the option adds the special's
+ * discount back on top. `priceBeforePromotionCents` is the item's price now
+ * (special-aware) from quoteItemPrice.
+ */
+export function comboChargeDeltaCents(item: { price_cents: number }, optionDeltaCents: number, priceBeforePromotionCents: number): number {
+  return optionDeltaCents + Math.max(0, item.price_cents - priceBeforePromotionCents);
+}
+
+/** The full price of the item as a combo right now (any promotion on the item still applies). */
+export function comboPriceNowCents(
+  item: { price_cents: number },
+  optionDeltaCents: number,
+  quote: { unitPriceCents: number; priceBeforePromotionCents: number },
+  sizeDeltaCents = 0
+): number {
+  return quote.unitPriceCents + sizeDeltaCents + comboChargeDeltaCents(item, optionDeltaCents, quote.priceBeforePromotionCents);
+}
+
+/** Ids of an item's combo options (the owner's "Combo" group). */
+export function comboOptionIds(item: { modifier_groups: (GroupLike & { modifiers: { id?: string }[] })[] }): Set<string> {
+  const ids = new Set<string>();
+  for (const g of item.modifier_groups) if (isComboGroup(g)) for (const m of g.modifiers) if (m.id) ids.add(m.id);
+  return ids;
+}

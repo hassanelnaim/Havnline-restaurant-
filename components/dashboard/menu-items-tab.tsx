@@ -710,7 +710,7 @@ function ItemPanel({
             </div>
           </OptionSection>
 
-          <OptionSection id="opt-special" title="Special price" hint="Cheaper on certain days or at certain times, like a breakfast special." on={specialOn} onToggle={setSpecialOn}>
+          <OptionSection id="opt-special" title="Special price" hint={comboOn ? "Cheaper on certain days or at certain times. The combo stays at its combo price during the special." : "Cheaper on certain days or at certain times, like a breakfast special."} on={specialOn} onToggle={setSpecialOn}>
             {specialOn && (
               <div className="space-y-3">
                 <div>

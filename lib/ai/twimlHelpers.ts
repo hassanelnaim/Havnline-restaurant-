@@ -6,7 +6,7 @@ import { isElevenLabsConfigured, twilioHostedElevenLabsVoice, chooseSpeechPath }
 import { logTwilioHostedTtsUsage } from "@/lib/usage/tracking";
 import { sendPlatformAlert, settleWithin } from "@/lib/monitoring/platformAlert";
 import { isGreetingLine } from "@/lib/ai/greeting";
-import { FILLER_CATEGORIES, PLACING_ORDER_FILLERS, ACK_FILLER, POST_ORDER_GOODBYE, POST_ORDER_LISTEN_SECONDS, getContextualFiller, CALL_CAP_LINE, ALREADY_ON_LINE_LINE, STILL_THERE_LINE, TURN_RETRY_LINE } from "@/lib/ai/fillers";
+import { FILLER_CATEGORIES, PLACING_ORDER_FILLERS, ACK_FILLER, POST_ORDER_GOODBYE, POST_ORDER_LISTEN_SECONDS, getContextualFiller, isClosingReply, CALL_CAP_LINE, ALREADY_ON_LINE_LINE, STILL_THERE_LINE, TURN_RETRY_LINE } from "@/lib/ai/fillers";
 import { signTtsParams, sealTtsText } from "@/lib/integrations/telephony/ttsSigning";
 import { LIVE_TRANSFER_MARKER, escalationTargetPhone, toDialableNumber } from "@/lib/ai/liveTransfer";
 import type { HandleTurnResult } from "@/lib/ai/receptionist";
@@ -212,6 +212,15 @@ export async function buildTurnResponseTwiml(
   );
   const listenSeconds = orderPlaced ? POST_ORDER_LISTEN_SECONDS : 15;
   const closing = orderPlaced ? POST_ORDER_GOODBYE : "Thanks for calling. Goodbye.";
+
+  // The AI said goodbye: say it and hang up now, not after 15 seconds of
+  // silence and an "Are you still there?".
+  if (isClosingReply(result.reply)) {
+    return twiml(`<Response>
+  ${sayLine(voice, result.reply, businessId)}
+  <Hangup/>
+</Response>`);
+  }
 
   return twiml(`<Response>
   ${speechGatherOpen(gatherAction, listenSeconds, { retryOnSilence: !orderPlaced })}

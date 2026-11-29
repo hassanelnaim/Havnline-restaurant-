@@ -16,6 +16,7 @@ import { closedDatesOf } from "@/lib/ai/context";
 import { checkItemChoice } from "@/lib/menu/similarItems";
 import { calculateTaxCents } from "@/lib/billing/stripeTax";
 import { describeTimePricing, quoteItemPrice } from "@/lib/business/pricing";
+import { comboChargeDeltaCents, comboOptionIds, comboPriceNowCents, isComboGroup } from "@/lib/menu/combo";
 import { shouldAttemptLiveTransfer, escalationTargetPhone, LIVE_TRANSFER_MARKER } from "./liveTransfer";
 import { buildOrderSnapshot, orderSubtotalCents, type OrderSnapshot, type OrderItemRow, type OrderModifierRow } from "./orderState";
 import type { BusinessContext } from "./context";
@@ -47,6 +48,17 @@ export interface ToolResult {
   [key: string]: unknown;
 }
 
+/**
+ * What a chosen add-on is charged at on this item right now. The same as the
+ * menu, except the owner's combo option: a combo keeps the price the owner
+ * set even while the item's special price runs (lib/menu/combo.ts).
+ */
+function chargedDeltaCents(menuItem: BusinessContext["menu"][number], modifier: { id: string; price_delta_cents: number }, ctx: ToolContext): number {
+  if (!comboOptionIds(menuItem).has(modifier.id)) return modifier.price_delta_cents;
+  const quote = quoteItemPrice(menuItem, ctx.context.activePromotions, ctx.context.business.timezone);
+  return comboChargeDeltaCents(menuItem, modifier.price_delta_cents, quote.priceBeforePromotionCents);
+}
+
 async function get_business_information(_input: unknown, ctx: ToolContext): Promise<ToolResult> {
   const { business, hours } = ctx.context;
   return { name: business.name, description: business.description, address: business.address, phone: business.phone, hours };
@@ -75,6 +87,12 @@ async function get_menu(_input: unknown, ctx: ToolContext): Promise<ToolResult> 
           max_select: g.max_select,
           options: g.modifiers.map((m) => ({ name: m.name, price_delta: m.price_delta_cents / 100 })),
         })),
+        // The full combo price, worked out here so it's never added up by the AI.
+        ...(() => {
+          const g = item.modifier_groups.find(isComboGroup);
+          const opt = g?.modifiers[0];
+          return opt ? { combo_price_now: comboPriceNowCents(item, opt.price_delta_cents, quote) / 100 } : {};
+        })(),
       };
     }),
   };
@@ -359,7 +377,7 @@ async function add_item_to_order(
         if (input.notes) await must("update order item", admin.from("order_items").update({ notes: input.notes }).eq("id", candidate.id));
         if (matchedModifiers.length > 0) {
           await must("add modifiers", admin.from("order_item_modifiers").insert(
-            matchedModifiers.map((m) => ({ order_item_id: candidate.id, modifier_id: m.id, modifier_name: m.name, price_delta_cents: m.price_delta_cents }))
+            matchedModifiers.map((m) => ({ order_item_id: candidate.id, modifier_id: m.id, modifier_name: m.name, price_delta_cents: chargedDeltaCents(menuItem, m, ctx) }))
           ));
         }
         const { subtotalCents, snapshot } = await recomputeOrder(orderId);
@@ -389,7 +407,7 @@ async function add_item_to_order(
   // with nothing to pay, so it went to the kitchen as free food. Its
   // regular price (before any promotion) plus the chosen options must be
   // more than $0 on a real call. The test chat can still use $0 items.
-  const regularLineCents = (quote.priceBeforePromotionCents ?? unitPriceCents) + matchedModifiers.reduce((sum, m) => sum + (m.price_delta_cents || 0), 0);
+  const regularLineCents = (quote.priceBeforePromotionCents ?? unitPriceCents) + matchedModifiers.reduce((sum, m) => sum + (chargedDeltaCents(menuItem, m, ctx) || 0), 0);
   if (ctx.channel === "phone" && regularLineCents <= 0) {
     return {
       success: false,
@@ -418,7 +436,7 @@ async function add_item_to_order(
         order_item_id: orderItem.id,
         modifier_id: m.id,
         modifier_name: m.name,
-        price_delta_cents: m.price_delta_cents,
+        price_delta_cents: chargedDeltaCents(menuItem, m, ctx),
       }))
     ));
   }
@@ -547,7 +565,7 @@ async function update_item_modifiers(input: { item_name: string; modifier_names?
     const matchedModifiers = allModifiers.filter((m) => requestedModifierNames.includes(normalizeForMatch(m.name)));
     if (matchedModifiers.length > 0) {
       await must("add modifiers", admin.from("order_item_modifiers").insert(
-        matchedModifiers.map((m) => ({ order_item_id: orderItemId, modifier_id: m.id, modifier_name: m.name, price_delta_cents: m.price_delta_cents }))
+        matchedModifiers.map((m) => ({ order_item_id: orderItemId, modifier_id: m.id, modifier_name: m.name, price_delta_cents: chargedDeltaCents(menuItem, m, ctx) }))
       ));
     }
     matchedModifierNames = matchedModifiers.map((m) => m.name);
