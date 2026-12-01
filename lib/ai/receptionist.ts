@@ -392,7 +392,11 @@ async function ensurePricesRight(result: RunTurnResult, toolCtx: ToolContext): P
     });
     const checked = correctPrices(result.reply, known);
     if (!checked.changed) return result;
-    console.warn(`[price check] call ${toolCtx.callId}: ${checked.wrong.map((w) => `said ${w.said}${w.fixedTo ? `, fixed to ${w.fixedTo}` : ", sentence left out"}`).join("; ")}`);
+    // The whole sentence before and after, so every change can be checked by a person.
+    console.warn(
+      `[price check] call ${toolCtx.callId}: ${checked.wrong.map((w) => `said ${w.said}${w.fixedTo ? `, fixed to ${w.fixedTo}` : ", sentence left out"} in "${w.sentence}"`).join("; ")}` +
+        ` | order subtotal ${known.order.subtotalCents ?? "none"} | reply now: "${checked.reply}"`
+    );
     return { ...result, reply: checked.reply };
   } catch (err) {
     console.error("[price check] failed; reply left as is:", err);

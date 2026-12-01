@@ -162,11 +162,18 @@ export async function knownPrices(
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const COMBO_WORD = /\b(combo|meal)\b/;
-const TOTAL_WORD = /\b(total|totals|comes to|come to|altogether|all together|in all|before tax|subtotal|with tax|grand total)\b/;
+const TOTAL_WORD = /\b(total|totals|comes to|come to|altogether|all together|in all|before tax|subtotal|with tax|grand total|for everything|for all of it|for all of that|for the whole order)\b/;
 
 interface Subject {
   kind: "combo" | "total" | "items" | "unknown";
   items: ItemPrices[];
+  /** The sentence also talks about a combo: its prices count, and a total can't be safely swapped in. */
+  mentionsCombo?: boolean;
+}
+
+/** The newest item on the order that can be a combo ("make that a combo"). */
+function lastComboItem(known: KnownPrices): ItemPrices | undefined {
+  return [...known.orderItemNames].reverse().map((n) => known.items.find((i) => i.name === n)).find((i): i is ItemPrices => Boolean(i && i.combo.length));
 }
 
 /** What a sentence is giving the price of. */
@@ -175,14 +182,12 @@ function subjectOf(text: string, known: KnownPrices): Subject {
   const named = known.items.filter((i) => s.includes(` ${norm(i.name)} `)).sort((a, b) => b.name.length - a.name.length);
   // Drop a name that's only part of a longer one found ("Fries" inside "Chili Fries").
   const items = named.filter((i) => !named.some((o) => o !== i && norm(o.name).includes(norm(i.name))));
-  if (TOTAL_WORD.test(s) && known.orderTotals.size) return { kind: "total", items };
-  if (COMBO_WORD.test(s)) {
-    const withCombo = items.filter((i) => i.combo.length);
-    if (withCombo.length) return { kind: "combo", items: withCombo };
-    // "Make that a combo": the newest item on the order that has one.
-    const last = [...known.orderItemNames].reverse().map((n) => known.items.find((i) => i.name === n)).find((i) => i && i.combo.length);
-    if (last) return { kind: "combo", items: [last] };
-  }
+  const combo = COMBO_WORD.test(s);
+  const comboItems = combo ? (items.filter((i) => i.combo.length).length ? items.filter((i) => i.combo.length) : [lastComboItem(known)].filter((i): i is ItemPrices => Boolean(i))) : [];
+  // "If you make it a combo it's $14.99 total": both a combo and a total.
+  // The combo's prices are allowed, and no total is ever swapped in for it.
+  if (TOTAL_WORD.test(s) && known.orderTotals.size) return { kind: "total", items: [...items, ...comboItems.filter((c) => !items.includes(c))], mentionsCombo: combo };
+  if (combo && comboItems.length) return { kind: "combo", items: comboItems };
   if (items.length) return { kind: "items", items };
   return { kind: "unknown", items: [] };
 }
@@ -199,10 +204,26 @@ function allowedFor(subject: Subject, known: KnownPrices): Set<number> {
   return out;
 }
 
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** "comes to $X", "your total is $X", "$X before tax": the amount is plainly the order's total. */
+function isTotalAmount(text: string, raw: string): boolean {
+  const a = esc(raw);
+  return (
+    new RegExp(`(comes? to|total(?: is| of| comes to| will be)?|subtotal(?: is| of)?|altogether(?: is)?|that'?s|that will be|that'll be)\\s*(?:about\\s*)?${a}`, "i").test(text) ||
+    new RegExp(`${a}\\s*(before tax|plus tax|with tax|in total|total|altogether|all together)`, "i").test(text)
+  );
+}
+
 /** The right amount for a sentence, when it plainly says what the price is of. */
-function rightAmountFor(text: string, subject: Subject, known: KnownPrices): number | null {
+function rightAmountFor(text: string, subject: Subject, known: KnownPrices, raw: string): number | null {
   const s = ` ${norm(text)} `;
   if (subject.kind === "total") {
+    // "With the combo it'd be $27.96 total" is a total for an order that
+    // doesn't exist yet, and any other total not plainly next to the amount
+    // could be either: leave it out rather than guess.
+    const hypothetical = /\b(would|if|instead|could|with the combo|make it|make that|as a combo)\b/.test(s);
+    if ((subject.mentionsCombo && hypothetical) || !isTotalAmount(text, raw)) return null;
     if (/\b(before tax|subtotal)\b/.test(s)) return known.order.subtotalCents;
     return known.order.totalCents ?? known.order.subtotalCents;
   }
@@ -226,7 +247,7 @@ const $ = (c: number) => `$${(c / 100).toFixed(2)}`;
 export interface PriceCheckResult {
   reply: string;
   changed: boolean;
-  wrong: { said: string; fixedTo: string | null }[];
+  wrong: { said: string; fixedTo: string | null; sentence: string }[];
 }
 
 /** Checks and, if needed, corrects the dollar amounts in a reply. */
@@ -249,12 +270,15 @@ export function correctPrices(reply: string, known: KnownPrices): PriceCheckResu
     const bad = amounts.filter((a) => !allowed.has(a.cents));
     prev = sentence;
     if (!bad.length) { out.push(sentence); continue; }
-    const right = bad.length === 1 ? rightAmountFor(text, subject, known) : null;
+    const right = bad.length === 1 ? rightAmountFor(text, subject, known, bad[0].raw) : null;
     if (right !== null && right > 0) {
-      wrong.push({ said: bad[0].raw, fixedTo: $(right) });
+      wrong.push({ said: bad[0].raw, fixedTo: $(right), sentence: sentence.trim() });
       out.push(sentence.replace(bad[0].raw, /dollars?/i.test(bad[0].raw) ? `${(right / 100).toFixed(2)} dollars` : $(right)));
     } else {
-      for (const b of bad) wrong.push({ said: b.raw, fixedTo: null });
+      for (const b of bad) wrong.push({ said: b.raw, fixedTo: null, sentence: sentence.trim() });
+      // Instead of a made-up combo total, the combo's own real price.
+      const comboItem = (subject.mentionsCombo || subject.kind === "combo") ? subject.items.filter((i) => i.combo.length === 1) : [];
+      if (comboItem.length === 1) out.push(`As a combo, the ${comboItem[0].name} is ${$(comboItem[0].combo[0].cents)}. `);
     }
   }
   if (!wrong.length) return { reply, changed: false, wrong };

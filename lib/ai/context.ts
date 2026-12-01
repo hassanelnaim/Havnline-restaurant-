@@ -52,6 +52,14 @@ const CONTEXT_CACHE_TTL_MS = 20_000;
 const CONTEXT_CACHE_MAX_ENTRIES = 200;
 const contextCache = new Map<string, { expiresAt: number; promise: Promise<BusinessContext | null> }>();
 
+// The last copy that loaded fine, kept a while longer. When the database is
+// slow (a launch call waited 6.8 seconds for this load once), a caller gets
+// a reply from a copy at most a few minutes old instead of dead air, and
+// the slow load still finishes in the background and replaces it.
+const SLOW_LOAD_MS = 2_500;
+const LAST_GOOD_MAX_AGE_MS = 10 * 60_000;
+const lastGood = new Map<string, { at: number; context: BusinessContext }>();
+
 function pruneContextCache(now: number) {
   if (contextCache.size <= CONTEXT_CACHE_MAX_ENTRIES) return;
   for (const [key, entry] of contextCache) {
@@ -83,6 +91,14 @@ export async function loadBusinessContext(
   const promise = fetchBusinessContext(businessId);
   contextCache.set(businessId, { expiresAt: now + CONTEXT_CACHE_TTL_MS, promise });
   pruneContextCache(now);
+  promise.then((result) => {
+    if (!result) return;
+    lastGood.set(businessId, { at: Date.now(), context: result });
+    if (lastGood.size > CONTEXT_CACHE_MAX_ENTRIES) {
+      const oldest = lastGood.keys().next().value;
+      if (oldest !== undefined) lastGood.delete(oldest);
+    }
+  }, () => {});
 
   // A failed or "business not found" load must never be remembered —
   // the next turn should try the database again.
@@ -95,6 +111,17 @@ export async function loadBusinessContext(
     }
   );
 
+  const previous = options.fresh ? undefined : lastGood.get(businessId);
+  if (previous && now - previous.at < LAST_GOOD_MAX_AGE_MS) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const slow = new Promise<BusinessContext | null>((resolve) => {
+      timer = setTimeout(() => {
+        console.warn(`[context] load for ${businessId} took over ${SLOW_LOAD_MS}ms; using the copy from ${Math.round((Date.now() - previous.at) / 1000)}s ago`);
+        resolve(previous.context);
+      }, SLOW_LOAD_MS);
+    });
+    return Promise.race([promise.finally(() => clearTimeout(timer)).catch(() => previous.context), slow]);
+  }
   return promise;
 }
 
