@@ -3,6 +3,7 @@ import { loadBusinessContext } from "./context";
 import { runTurn, type ConversationMessage, type RunTurnResult } from "./claude";
 import { TOOL_HANDLERS, type ToolContext } from "./tools";
 import { amountsIn, correctPrices, knownPrices } from "./priceCheck";
+import { unsureNote } from "./noise";
 import { allergiesOnCall, allergyFromSpeech, askedAboutAllergy, findAllergyMentions, headsUpLine, unsaidMentions, type AllergyMention } from "./allergyCheck";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { loadCurrentOrder } from "./orderState";
@@ -32,6 +33,32 @@ export interface HandleTurnOptions {
    * carry it (and on the dashboard's test chat).
    */
   seq?: number | null;
+  /** Twilio's score for the speech (lib/ai/noise.ts); low scores get a note for the AI. */
+  confidence?: number | null;
+}
+
+/**
+ * What the AI should know about this caller before payment comes up. Right
+ * now: a number that can only pay by card after a cash no-show, so the AI
+ * says why from the start instead of offering cash and then backing out
+ * (launch test, Dec 2).
+ */
+async function callerNoteFor(businessId: string, callerPhone: string | null | undefined, cashOn: boolean): Promise<string | null> {
+  if (!cashOn || !callerPhone) return null;
+  try {
+    const { data } = await createAdminClient()
+      .from("customers")
+      .select("card_only_since")
+      .eq("business_id", businessId)
+      .eq("phone", callerPhone)
+      .not("card_only_since", "is", null)
+      .limit(1)
+      .maybeSingle();
+    if (!data) return null;
+    return `CALLER: this number can only pay by card, because a cash order from it wasn't picked up. Don't offer cash. When you get to payment, say it plainly and kindly, for example: "Since your last cash order wasn't picked up, this one needs to be paid by card. I'll text you a secure link, and your order goes to the kitchen once it's paid." Then ask permission to text and place it with payment_method "card". If they insist on cash, explain that's not possible for this order and offer to connect them with the restaurant.`;
+  } catch {
+    return null;
+  }
 }
 
 export async function startCall(businessId: string, callerNumber: string, dialedNumber: string, twilioCallSid?: string | null): Promise<string> {
@@ -235,7 +262,14 @@ export async function handleTurn(
     const toolCtx: ToolContext = { businessId, callId, channel, context, callerPhone, recentWords, callerAllergies };
     let result: RunTurnResult;
     try {
-      result = await runTurn(history, userMessage, toolCtx, { currentOrder });
+      const [callerNote] = await Promise.all([
+        callerNoteFor(businessId, callerPhone, context.business.accepts_cash === true),
+      ]);
+      // A phrase Twilio wasn't sure of goes to the AI with a note to check it
+      // with the caller before changing the order (lib/ai/noise.ts). The
+      // saved conversation keeps exactly what was heard.
+      const forModel = channel === "phone" ? userMessage + unsureNote(options.confidence ?? null) : userMessage;
+      result = await runTurn(history, forModel, toolCtx, { currentOrder, callerNote });
     } finally {
       await saveCustomerMessage;
     }

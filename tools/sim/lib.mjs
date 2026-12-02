@@ -109,6 +109,7 @@ export async function runCall({ to, from, token, say = [], callSid, playAudio = 
   const transcript = [];
   const problems = [];
   const timings = [];
+  const twimls = [];
   let url = APP + "/api/webhooks/twilio/voice";
   let params = { ...base };
   let utter = 0;
@@ -124,6 +125,7 @@ export async function runCall({ to, from, token, say = [], callSid, playAudio = 
       break;
     }
     if (r.ms > 15000) problems.push(`${new URL(url).pathname} took ${r.ms}ms (Twilio gives up at 15s)`);
+    twimls.push(r.text);
     const verbs = parseTwiml(r.text);
     let next = null;
     for (const v of verbs) {
@@ -153,8 +155,11 @@ export async function runCall({ to, from, token, say = [], callSid, playAudio = 
         if (line === undefined) { ended = "caller_hung_up"; break; }
         if (onTurn) await onTurn({ utter, line, transcript });
         if (think) await sleep(think * (0.7 + Math.random() * 0.6));
-        transcript.push({ who: "caller", text: line });
-        next = { url: v.attrs.action, params: { ...base, CallStatus: "in-progress", ...(line === null ? {} : { SpeechResult: line, Confidence: "0.92" }) } };
+        // A line can be { text, confidence } to send what Twilio would score as unsure.
+        const spoken = line && typeof line === "object" ? line.text : line;
+        const conf = line && typeof line === "object" && line.confidence !== undefined ? String(line.confidence) : "0.92";
+        transcript.push({ who: "caller", text: spoken });
+        next = { url: v.attrs.action, params: { ...base, CallStatus: "in-progress", ...(spoken === null ? {} : { SpeechResult: spoken, Confidence: conf }) } };
         break;
       }
       if (v.tag === "Redirect") { next = { url: v.text, params: { ...base, CallStatus: "in-progress" } }; break; }
@@ -176,7 +181,7 @@ export async function runCall({ to, from, token, say = [], callSid, playAudio = 
     const st = await twilioPost(APP + "/api/webhooks/twilio/status", { ...base, CallStatus: "completed", CallDuration: "95" }, token);
     if (st.status !== 200 && st.status !== 204) problems.push(`status callback -> HTTP ${st.status}: ${st.text.slice(0, 120)}`);
   }
-  return { callSid, transcript, problems, ended, timings };
+  return { callSid, transcript, problems, ended, timings, twimls };
 }
 const TTS_KEY = crypto.createHash("sha256").update("havnline-tts-text-key:sim-signing-secret-0123456789abcdef").digest();
 function decodeSpoken(playUrl) {

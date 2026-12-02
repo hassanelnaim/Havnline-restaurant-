@@ -22,7 +22,7 @@ export function orderScript(k, { items = [["Cheeseburger", 1], ["Fries", 1]], na
   return {
     key: k,
     turns: [
-      [{ tools: adds }, { text: "Got it. Anything else?" }],
+      [{ tools: adds }, { text: "Got it. Anything else? And does anyone have a food allergy?" }],
       [{ text: "Okay, that comes to your total. Can I get a name for the order?" }],
       [{ text: consentAsked ? `Thanks, ${name}. Your order won't go through until it's paid. Is it okay to text you a payment link at the number you're calling from?` : `Thanks, ${name}. Placing it now.` }],
       [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: name, text_consent: consent } }] }, { text: "I just texted you the payment link. Your order is not placed yet. It only goes to the kitchen once you pay. The link expires in 30 minutes." }],
@@ -257,7 +257,7 @@ export async function callScenarios(R) {
       key: k,
       turns: [
         [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Empty", text_consent: true } }] }, { text: "Nothing to place yet." }],
-        [{ tools: [{ name: "add_item_to_order", input: { item_name: "Fries", quantity: 1 } }] }, { text: "Fries. Name?" }],
+        [{ tools: [{ name: "add_item_to_order", input: { item_name: "Fries", quantity: 1 } }] }, { text: "Fries. Any allergies? And a name?" }],
         [{ text: "Thanks, Al. Your order won't go through until it's paid. Is it okay to text you a payment link at the number you're calling from?" }],
         [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Al", text_consent: true } }, { name: "confirm_and_place_order", input: { customer_name: "Al", text_consent: true } }] }, { text: "Texted." }],
         [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Al", text_consent: true } }] }, { text: "Already placed." }],

@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { rememberMenuHints } from "./speechHints";
 import { fetchAllRows } from "@/lib/supabase/fetchAll";
 import { openSecret, sealSecret, isSealed, encryptionConfigured } from "@/lib/security/secretBox";
 import { safeTimezone } from "@/lib/business/timezone";
@@ -94,6 +95,10 @@ export async function loadBusinessContext(
   promise.then((result) => {
     if (!result) return;
     lastGood.set(businessId, { at: Date.now(), context: result });
+    rememberMenuHints(businessId, [
+      ...result.menu.map((m) => m.name),
+      ...result.menu.flatMap((m) => m.modifier_groups.flatMap((g) => g.modifiers.map((x) => x.name))),
+    ]);
     if (lastGood.size > CONTEXT_CACHE_MAX_ENTRIES) {
       const oldest = lastGood.keys().next().value;
       if (oldest !== undefined) lastGood.delete(oldest);

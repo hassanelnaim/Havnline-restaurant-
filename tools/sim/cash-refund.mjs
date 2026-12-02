@@ -31,7 +31,7 @@ await scenario("cash refund: set up (cash order, tablet, PIN)", async () => {
   await control("/ai/script", {
     key: k,
     turns: [
-      [{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 2 } }] }, { text: "Got it. Anything else?" }],
+      [{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 2 } }] }, { text: "Got it. Any food allergies?" }],
       [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Sam", payment_method: "cash" } }] }, { text: "You're all set." }],
     ],
   });

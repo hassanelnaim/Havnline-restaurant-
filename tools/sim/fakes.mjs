@@ -373,6 +373,7 @@ async function handleAnthropic(req, res, url, body) {
   if (!String(req.headers["x-api-key"] || "").startsWith("sk-ant-sim")) return json(res, 401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
   const reqBody = JSON.parse(body);
   if (reqBody.tools) ai.lastSystem = typeof reqBody.system === "string" ? reqBody.system : JSON.stringify(reqBody.system || "");
+  if (reqBody.tools) ai.lastMessages = reqBody.messages || [];
   ai.requests++;
   ai.byModel[reqBody.model] = (ai.byModel[reqBody.model] || 0) + 1;
   const msgs = reqBody.messages || [];
@@ -545,6 +546,7 @@ http
     if (p === "/ai/script" && req.method === "POST") { ai.scripts = ai.scripts.filter((s) => s.key !== data.key); ai.scripts.push(data); return json(res, 200, { ok: true, n: ai.scripts.length }); }
     if (p === "/ai/scripts") return json(res, 200, ai.scripts);
     if (p === "/ai/last-system") return json(res, 200, { system: ai.lastSystem || "" });
+    if (p === "/ai/last-messages") return json(res, 200, { messages: ai.lastMessages || [] });
     if (p === "/ai/toolResults") { const k = url.searchParams.get("key"); return json(res, 200, ai.toolResults.filter((t) => !k || t.first.includes(k))); }
     // Email
     if (p === "/resend/fail-batch") { globalThis.__failBatch = url.searchParams.get("on") === "1"; return json(res, 200, { ok: true }); }

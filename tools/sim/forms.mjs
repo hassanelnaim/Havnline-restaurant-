@@ -154,7 +154,7 @@ export default async function forms(R, browser) {
   await scenario("test order-taker chat works and doesn't text or charge anyone", async () => {
     const before = (await control("/twilio/messages")).length;
     const k = key();
-    await control("/ai/script", { key: k, turns: [[{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 1 } }] }, { text: "One cheeseburger." }], [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Owner Test", text_consent: true } }] }, { text: "Placed (test)." }]] });
+    await control("/ai/script", { key: k, turns: [[{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 1 } }] }, { text: "One cheeseburger. Any allergies?" }], [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Owner Test", text_consent: true } }] }, { text: "Placed (test)." }]] });
     await page.goto(APP + "/dashboard/test-receptionist");
     await page.waitForLoadState("networkidle");
     const box = page.locator('input[placeholder="Type a message…"]');

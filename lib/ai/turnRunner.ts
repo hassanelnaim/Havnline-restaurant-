@@ -27,9 +27,11 @@ export async function runPhoneTurn(input: {
   seq: number | null;
   timer: Timer;
   voice: VoiceSelection;
+  /** Twilio's score for the speech, 0 to 1 (lib/ai/noise.ts). */
+  confidence?: number | null;
 }): Promise<Response> {
   const { businessId, callId, speech, seq, timer, voice } = input;
-  const turn = handleTurn(businessId, callId, speech, "phone", { timer, seq });
+  const turn = handleTurn(businessId, callId, speech, "phone", { timer, seq, confidence: input.confidence ?? null });
   // If we answer Twilio before the turn finishes, the turn must still
   // finish (and save its reply) rather than be frozen with the function.
   runAfterResponse("phone turn", turn);

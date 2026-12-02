@@ -5,8 +5,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { runPhoneTurn } from "@/lib/ai/turnRunner";
 import { loadCallWebhookState } from "@/lib/ai/callWebhook";
 import { validateTwilioSignature } from "@/lib/integrations/telephony/twilioProvider";
-import { twiml, escapeXml, getLastAiTurn, getContextualFiller, sayLine, getRequestUrl, gatherActionUrl, readSeqParam, readMissParam, speechGatherOpen } from "@/lib/ai/twimlHelpers";
-import { isFarewell, POST_ORDER_GOODBYE, CALL_CAP_LINE, STILL_THERE_LINE } from "@/lib/ai/fillers";
+import { twiml, escapeXml, getLastAiTurn, getContextualFiller, sayLine, getRequestUrl, gatherActionUrl, readSeqParam, readMissParam, speechGatherOpen, letCallerInterrupt } from "@/lib/ai/twimlHelpers";
+import { NOISE_CONFIDENCE, isLikelyNoise, menuWords, parseConfidence } from "@/lib/ai/noise";
+import { loadBusinessContext } from "@/lib/ai/context";
+import { isFarewell, saysGoodbye, POST_ORDER_GOODBYE, CALL_CAP_LINE, STILL_THERE_LINE } from "@/lib/ai/fillers";
 import { warmResponse } from "@/lib/ai/warmup";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { getSiteUrl } from "@/lib/env";
@@ -91,12 +93,34 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
 </Response>`);
     }
     return twiml(`<Response>
-  ${speechGatherOpen(gatherActionUrl(callId, seq, missed + 1), 15, { retryOnSilence: true })}
+  ${speechGatherOpen(gatherActionUrl(callId, seq, missed + 1), 15, { retryOnSilence: true, businessId: call.business_id })}
     ${sayLine(voice, STILL_THERE_LINE, call.business_id)}
   </Gather>
   ${sayLine(voice, "I'm not able to hear you — please call back. Goodbye.", call.business_id)}
   <Hangup/>
 </Response>`);
+  }
+
+  // A stray sound, not an answer: a one- or two-word scrap Twilio wasn't
+  // sure of that isn't a real short answer or a menu word (lib/ai/noise.ts).
+  // It never reaches the AI or the conversation; the AI's last line is said
+  // again, since the noise may have cut it off. Only once in a row, so a
+  // real answer Twilio scored low still gets through on the second try.
+  const confidence = parseConfidence(params.Confidence);
+  const afterNoise = request.nextUrl.searchParams.get("noise") === "1";
+  if (!afterNoise && confidence !== null && confidence < NOISE_CONFIDENCE && speechResult.trim().split(/\s+/).length <= 2) {
+    if (isLikelyNoise(speechResult, confidence, menuWords(await menuNamesFor(call.business_id)))) {
+      timer.set("path", "noise");
+      console.log(`[noise] call ${shortId(callId)}: ignored "${speechResult}" (confidence ${confidence})`);
+      const again = lastAiTurn.content || "Sorry, I didn't catch that. Could you say it again?";
+      return twiml(`<Response>
+  ${speechGatherOpen(`${gatherActionUrl(callId, seq)}&noise=1`, 15, { retryOnSilence: true, businessId: call.business_id, bargeIn: letCallerInterrupt(again) })}
+    ${sayLine(voice, again, call.business_id)}
+  </Gather>
+  ${sayLine(voice, "I'm not able to hear you — please call back. Goodbye.", call.business_id)}
+  <Hangup/>
+</Response>`);
+    }
   }
 
   // Order already placed and the caller is just saying thanks / goodbye:
@@ -114,7 +138,11 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
 </Response>`);
   }
 
-  if (call.outcome === "order_placed" && isFarewell(speechResult)) {
+  const goodbyeAfterOrder =
+    call.outcome === "order_placed" &&
+    (isFarewell(speechResult) ||
+      (/\bbye\b/i.test(speechResult) && saysGoodbye(speechResult, menuWords(await menuNamesFor(call.business_id)))));
+  if (goodbyeAfterOrder) {
     await admin.from("call_messages").insert([
       { call_id: callId, role: "customer", content: speechResult },
       { call_id: callId, role: "ai", content: POST_ORDER_GOODBYE },
@@ -136,7 +164,7 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
 
   if (!filler) {
     timer.set("path", "direct");
-    return runPhoneTurn({ businessId: call.business_id, callId, speech: speechResult, seq, timer, voice });
+    return runPhoneTurn({ businessId: call.business_id, callId, speech: speechResult, seq, timer, voice, confidence });
   }
 
   timer.set("path", "filler");
@@ -160,9 +188,16 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
   const continueAction = withCallKey(`${SITE_URL}/api/webhooks/twilio/gather-continue?callId=${callId}&${speechParam("original", speechResult, handoffId)}${seqParam}`, callId);
 
   return twiml(`<Response>
-  ${speechGatherOpen(continueAction, 1)}
+  ${speechGatherOpen(continueAction, 1, { businessId: call.business_id })}
     ${sayLine(voice, filler, call.business_id)}
   </Gather>
   <Redirect method="POST">${escapeXml(processUrl)}</Redirect>
 </Response>`);
+}
+
+/** Item and add-on names on the restaurant's menu (cached with its info). */
+async function menuNamesFor(businessId: string): Promise<string[]> {
+  const context = await loadBusinessContext(businessId).catch(() => null);
+  if (!context) return [];
+  return [...context.menu.map((m) => m.name), ...context.menu.flatMap((m) => m.modifier_groups.flatMap((g) => g.modifiers.map((x) => x.name)))];
 }

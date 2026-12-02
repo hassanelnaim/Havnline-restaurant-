@@ -34,7 +34,7 @@ await scenario("sales: set up three orders and refund two of them", async () => 
   await payOrder(fullCard);
 
   const k = key();
-  await control("/ai/script", { key: k, turns: [[{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 1 } }] }, { text: "Anything else?" }], [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Sam", payment_method: "cash" } }] }, { text: "All set." }]] });
+  await control("/ai/script", { key: k, turns: [[{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 1 } }] }, { text: "Anything else? Any food allergies?" }], [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: "Sam", payment_method: "cash" } }] }, { text: "All set." }]] });
   const c = await runCall({ to: R.number, from: caller(), token: R.token, say: [`a cheeseburger ${k}`, "cash, Sam"] });
   cashOrder = await orderFor(c.callSid);
   await api(`/today-orders/${cashOrder.id}/cash`, { method: "POST", body: { action: "paid" } });

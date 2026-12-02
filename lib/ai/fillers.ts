@@ -171,7 +171,22 @@ export function isClosingReply(reply: string): boolean {
   const last = (sentences[sentences.length - 1] || "").trim();
   if (!last || last.endsWith("?")) return false;
   if (/\b(if you|anything else|let me know|still there|hold on|one moment|just a moment)\b/i.test(last)) return false;
-  return /\b(good ?bye|bye(?:[- ]bye)?|have a (?:great|good|nice|wonderful|lovely) (?:day|night|evening|one|weekend)|take care)\b/i.test(last);
+  return /\b(good ?bye|bye(?:[- ]bye)?|have a (?:great|good|nice|wonderful|lovely) (?:day|night|evening|one|weekend)|take care|thanks? (?:you )?for (?:calling|your order|ordering)|enjoy your (?:meal|food|order)|see you (?:soon|shortly|then|in a (?:bit|few)))\b/i.test(last);
+}
+
+/**
+ * After an order is placed: any reply with "bye" in it ends the call
+ * ("alright thanks man, appreciate it, bye"), unless it also asks for
+ * something or names something on the menu ("wait, actually add a coke,
+ * bye"). The short word list in isFarewell missed goodbyes like that.
+ */
+export function saysGoodbye(text: string, menu: Set<string> = new Set()): boolean {
+  const t = text.toLowerCase().replace(/[’]/g, "'");
+  if (!/\b(bye|goodbye|bye-bye|byebye|bye bye)\b/.test(t)) return false;
+  if (t.includes("?")) return false;
+  if (/\b(wait|actually|but|also|add|change|cancel|remove|instead|one more|another|hold on|question)\b/.test(t)) return false;
+  const words = t.replace(/[^a-z' ]+/g, " ").split(/\s+/).filter(Boolean);
+  return !words.some((w) => w.length > 2 && (menu.has(w) || menu.has(w.replace(/s$/, ""))));
 }
 
 export function isFarewell(text: string): boolean {

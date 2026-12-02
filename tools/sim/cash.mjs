@@ -20,7 +20,7 @@ function cashScript(k, { pay = "cash", name = "Sam" } = {}) {
   return {
     key: k,
     turns: [
-      [{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 1 } }, { name: "add_item_to_order", input: { item_name: "Fries", quantity: 1 } }] }, { text: "Got it. Anything else?" }],
+      [{ tools: [{ name: "add_item_to_order", input: { item_name: "Cheeseburger", quantity: 1 } }, { name: "add_item_to_order", input: { item_name: "Fries", quantity: 1 } }] }, { text: "Got it. Anything else? Any food allergies?" }],
       [{ text: "Okay. Can I get a name for the order?" }],
       [{ text: `Thanks, ${name}. Would you like to pay by card now, or cash when you pick it up?` }],
       [{ tools: [{ name: "confirm_and_place_order", input: { customer_name: name, payment_method: pay } }] }, { text: "You're all set." }],

@@ -285,7 +285,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
   const voice = { voiceId: context.voice?.voice_id, providerVoiceRef: context.voice?.provider_voice_ref, ttsDegraded };
 
   return twiml(`<Response>
-  ${speechGatherOpen(gatherAction, 15, { retryOnSilence: true })}
+  ${speechGatherOpen(gatherAction, 15, { retryOnSilence: true, businessId })}
     ${sayLine(voice, greeting, businessId)}
   </Gather>
   ${sayLine(voice, "Sorry, I didn't catch that. Please call back. Goodbye.", businessId)}

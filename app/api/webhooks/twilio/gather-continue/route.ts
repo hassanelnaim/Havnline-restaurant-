@@ -67,7 +67,7 @@ async function handleContinue(request: NextRequest, callId: string, original: st
     // own no-speech case does rather than a dead-end hangup.
     const gatherAction = gatherActionUrl(callId, seq);
     return twiml(`<Response>
-  ${speechGatherOpen(gatherAction, 15, { retryOnSilence: true })}
+  ${speechGatherOpen(gatherAction, 15, { retryOnSilence: true, businessId: call.business_id })}
     ${sayLine(voice, "Sorry, could you say that again?", call.business_id)}
   </Gather>
   ${sayLine(voice, "I'm not able to hear you — please call back. Goodbye.", call.business_id)}

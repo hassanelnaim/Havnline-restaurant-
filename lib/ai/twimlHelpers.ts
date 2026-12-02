@@ -10,6 +10,7 @@ import { FILLER_CATEGORIES, PLACING_ORDER_FILLERS, ACK_FILLER, POST_ORDER_GOODBY
 import { signTtsParams, sealTtsText } from "@/lib/integrations/telephony/ttsSigning";
 import { LIVE_TRANSFER_MARKER, escalationTargetPhone, toDialableNumber } from "@/lib/ai/liveTransfer";
 import type { HandleTurnResult } from "@/lib/ai/receptionist";
+import { menuHintsFor } from "@/lib/ai/speechHints";
 import type { VoiceId } from "@/lib/database/types";
 import { getSiteUrl } from "@/lib/env";
 import { isTransientAiError } from "@/lib/ai/errors";
@@ -102,8 +103,26 @@ function speechRecognitionAttributes(): string {
   return `speechTimeout="${seconds}" speechModel="${model}"`;
 }
 
-export function speechGatherOpen(action: string, timeoutSeconds: number, opts: { retryOnSilence?: boolean } = {}): string {
-  return `<Gather input="speech" action="${escapeXml(action)}" method="POST" ${speechRecognitionAttributes()} hints="${escapeXml(SPEECH_HINTS)}" timeout="${timeoutSeconds}"${opts.retryOnSilence ? ' actionOnEmptyResult="true"' : ""}>`;
+/**
+ * `businessId`: adds that restaurant's menu words to the hints
+ * (speechHints.ts). `bargeIn: false`: the caller (or a noise) can't cut off
+ * what's being said; used for long lines like the read-back, the total and
+ * payment details (see letCallerInterrupt).
+ */
+export function speechGatherOpen(action: string, timeoutSeconds: number, opts: { retryOnSilence?: boolean; businessId?: string | null; bargeIn?: boolean } = {}): string {
+  const hints = [SPEECH_HINTS, ...menuHintsFor(opts.businessId)].join(", ");
+  return `<Gather input="speech" action="${escapeXml(action)}" method="POST" ${speechRecognitionAttributes()} hints="${escapeXml(hints)}" timeout="${timeoutSeconds}"${opts.retryOnSilence ? ' actionOnEmptyResult="true"' : ""}${opts.bargeIn === false ? ' bargeIn="false"' : ""}>`;
+}
+
+/**
+ * Whether the caller may talk over this line. Short questions: yes, so a
+ * quick "yes" isn't lost. Long lines, totals and payment details: no, so a
+ * cough or a TV can't cut them off halfway (launch test, Dec 1).
+ */
+export function letCallerInterrupt(line: string): boolean {
+  const words = line.trim().split(/\s+/).filter(Boolean).length;
+  if (words >= 18) return false;
+  return !/\$\d|\b(total|subtotal|link|text you|card|payment|pay|cash)\b/i.test(line);
 }
 
 /** Reads `seq` from a request URL; null when absent or not a whole number. */
@@ -223,7 +242,7 @@ export async function buildTurnResponseTwiml(
   }
 
   return twiml(`<Response>
-  ${speechGatherOpen(gatherAction, listenSeconds, { retryOnSilence: !orderPlaced })}
+  ${speechGatherOpen(gatherAction, listenSeconds, { retryOnSilence: !orderPlaced, businessId, bargeIn: letCallerInterrupt(result.reply) })}
     ${sayLine(voice, result.reply, businessId)}
   </Gather>
   ${sayLine(voice, closing, businessId)}
@@ -285,7 +304,7 @@ export async function errorFallbackTwiml(businessId: string, callId: string, voi
       const gatherAction = gatherActionUrl(callId);
       await settleWithin(ownerAlert, 1500);
       return twiml(`<Response>
-  ${speechGatherOpen(gatherAction, 15, { retryOnSilence: true })}
+  ${speechGatherOpen(gatherAction, 15, { retryOnSilence: true, businessId })}
     ${sayLine(voice, "Sorry, I missed that. Could you say it again?", businessId)}
   </Gather>
   ${sayLine(voice, "I'm not able to hear you — please call back. Goodbye.", businessId)}

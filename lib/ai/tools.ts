@@ -684,6 +684,14 @@ async function confirm_and_place_order(
   const { data: order } = await admin.from("orders").select("*").eq("call_id", ctx.callId).eq("status", "building").maybeSingle();
   if (!order) return placedOrderFollowUp(ctx, textTo);
 
+  // The allergy question is a safety step, so it's enforced here rather
+  // than left to the AI's memory: a change of topic made it skip the
+  // question (launch test, Dec 2). Asked once per call, or the caller
+  // brought allergies up themselves.
+  if (ctx.channel === "phone" && !(await allergyQuestionDone(ctx))) {
+    return { success: false, reason: ALLERGY_FIRST_REASON };
+  }
+
   // Three independent reads at once: the emptiness check, the subtotal
   // recomputed from the actual items (not trusting the stored number —
   // whether an order is "free" decides if payment is skipped, so that
@@ -1045,7 +1053,26 @@ function mergeInstructions(existing: string | null | undefined, given: string | 
 const CASH_OFF_REASON =
   "This restaurant doesn't take cash for phone orders, so nothing was placed. Tell the caller that phone orders are paid by card through a texted link, and ask if that's okay.";
 const CARD_ONLY_REASON =
-  "This caller's number can only pay by card (a cash order from it wasn't picked up), so nothing was placed. Without mentioning a no-show, tell them politely that for this order you can take card payment through a texted link, and ask if that's okay. If they say yes, ask permission to text and place it with payment_method \"card\".";
+  "This caller's number can only pay by card (a cash order from it wasn't picked up), so nothing was placed. Tell them plainly and kindly, for example: \"Since your last cash order wasn't picked up, this one needs to be paid by card. I'll text you a secure link, and your order goes to the kitchen once it's paid.\" Ask if that's okay. If they say yes, ask permission to text and place it with payment_method \"card\".";
+
+const ALLERGY_FIRST_REASON =
+  "Nothing was placed yet: the allergy question hasn't been asked on this call. Ask it now, in one short line: \"Before I put that in, does anyone have a food allergy the kitchen should know about?\" If they name one, call note_allergy. Then place the order (you don't need to read the whole order back again).";
+
+/** True once the allergy question was asked on this call, or the caller already talked about allergies. */
+async function allergyQuestionDone(ctx: ToolContext): Promise<boolean> {
+  if (ctx.callerAllergies?.length) return true;
+  if (/allerg/i.test(ctx.recentWords?.lastAssistant || "")) return true;
+  if ((ctx.recentWords?.customer || []).some((w) => /allerg|can'?t eat/i.test(w))) return true;
+  const { data, error } = await createAdminClient()
+    .from("call_messages")
+    .select("id")
+    .eq("call_id", ctx.callId)
+    .in("role", ["ai", "customer"])
+    .or("content.ilike.%allerg%,content.ilike.%can't eat%")
+    .limit(1);
+  if (error) return true; // never block an order on a lookup that failed
+  return (data || []).length > 0;
+}
 function cashLimitReason(maxCents: number, totalCents?: number): string {
   const max = `$${(maxCents / 100).toFixed(2)}`;
   return `Cash at pickup is only for orders up to ${max}${totalCents ? ` and this one comes to $${(totalCents / 100).toFixed(2)}` : ""}, so nothing was placed. Tell the caller, and ask whether they'd like to pay by card through a texted link instead, or take something off the order.`;

@@ -90,7 +90,7 @@ export async function runTurn(
   history: ConversationMessage[],
   userMessage: string,
   toolCtx: ToolContext,
-  options: { maxTokens?: number; model?: string; currentOrder?: CurrentOrder } = {}
+  options: { maxTokens?: number; model?: string; currentOrder?: CurrentOrder; callerNote?: string | null } = {}
 ): Promise<RunTurnResult> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -126,7 +126,10 @@ export async function runTurn(
   // change on every turn without invalidating the cached prefix above it.
   // (Only the first block is marked; a cache hit covers everything up to it.)
   // Without an order (the options say nothing), no second block is sent.
-  let orderBlockText = options.currentOrder ? formatOrderStateBlock(options.currentOrder) : null;
+  // A note about this caller (receptionist.ts callerNoteFor) rides with the
+  // order block, after the cache point, so it never breaks the cache.
+  const withCallerNote = (text: string | null) => (options.callerNote ? `${text ? `${text}\n\n` : ""}${options.callerNote}` : text);
+  let orderBlockText = withCallerNote(options.currentOrder ? formatOrderStateBlock(options.currentOrder) : null);
   const buildSystem = () =>
     [
       { type: "text", text: systemText, cache_control: { type: "ephemeral" } },
@@ -272,13 +275,13 @@ export async function runTurn(
         const call = toolCalls[i];
         const result = call.result as { current_order?: unknown; success?: unknown; order_id?: unknown } | null;
         if (call.name === "confirm_and_place_order" && result?.success === true && result.order_id) {
-          orderBlockText = ORDER_PLACED_BLOCK;
+          orderBlockText = withCallerNote(ORDER_PLACED_BLOCK);
           system = buildSystem();
           break;
         }
         const updated = result?.current_order;
         if (updated && typeof updated === "object" && Array.isArray((updated as OrderSnapshot).items)) {
-          orderBlockText = formatOrderStateBlock({ status: "ok", order: updated as OrderSnapshot });
+          orderBlockText = withCallerNote(formatOrderStateBlock({ status: "ok", order: updated as OrderSnapshot }));
           system = buildSystem();
           break;
         }
