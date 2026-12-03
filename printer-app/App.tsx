@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { keepAppOpenOnBack, useBackButton } from "./src/lib/backButton";
 import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -64,6 +65,9 @@ export default function App() {
 function PairedShell({ deviceToken, businessName, onUnpaired }: { deviceToken: string; businessName: string | null; onUnpaired: () => void }) {
   useKeepAwake();
   const [tab, setTab] = useState<Tab>("orders");
+  // Back from Dashboard or Setup goes to Orders; on Orders it never closes the app.
+  useBackButton(tab !== "orders", () => setTab("orders"));
+  useEffect(() => keepAppOpenOnBack(), []);
 
   // edges={["bottom"]} only — the top is already fine (a tablet/phone's
   // status bar doesn't overlap anything here), this is specifically

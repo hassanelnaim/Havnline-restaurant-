@@ -183,6 +183,41 @@ function normalizeForMatch(s: string): string {
     .trim();
 }
 
+/**
+ * The item's add-ons the AI asked for. Exact names first; otherwise a
+ * close match that only one of this item's options fits: "pancakes" for
+ * "2 Pancakes", "hashbrowns" for "Hash Browns", "scrambled eggs" for
+ * "Eggs Scrambled". An add with a required choice used to fail outright on
+ * wording like that (launch call, Dec 3: the Super Man's Breakfast).
+ */
+function matchModifiers<T extends { name: string }>(options: readonly T[], requested: readonly string[]): T[] {
+  const FILLER = new Set(["a", "an", "the", "of", "with", "and", "please", "side", "order"]);
+  const toks = (x: string) => normalizeForMatch(x).split(" ").filter((t) => t && !FILLER.has(t) && !/^\d+$/.test(t)).map((t) => t.replace(/s$/, ""));
+  const compact = (x: string) => toks(x).join("");
+  const out: T[] = [];
+  for (const raw of requested) {
+    const want = normalizeForMatch(raw);
+    let hit = options.filter((o) => normalizeForMatch(o.name) === want);
+    if (!hit.length) hit = options.filter((o) => compact(o.name) !== "" && compact(o.name) === compact(raw));
+    if (!hit.length) {
+      const w = toks(raw);
+      // "No onions" must never match the "Onions" add-on, or the other way round.
+      const NEG = /\b(no|without|hold|minus)\b/;
+      hit = options.filter((o) => {
+        const t = toks(o.name);
+        if (NEG.test(normalizeForMatch(raw)) !== NEG.test(normalizeForMatch(o.name))) return false;
+        return w.length > 0 && t.length > 0 && (w.every((x) => t.includes(x)) || t.every((x) => w.includes(x)));
+      });
+    }
+    if (hit.length > 1) {
+      const sameSize = hit.filter((o) => toks(o.name).length === toks(raw).length);
+      hit = sameSize.length === 1 ? sameSize : hit;
+    }
+    if (hit.length === 1 && !out.includes(hit[0])) out.push(hit[0]);
+  }
+  return out;
+}
+
 // Exact normalized match first; if nothing matches, fall back to a
 // substring check in either direction (handles the model passing extra
 // words like "a cheeseburger" or a shortened "burger" for "Cheeseburger
@@ -331,9 +366,8 @@ async function add_item_to_order(
   const q = readQuantity(input.quantity, false);
   if (!q.ok) return { success: false, reason: q.reason };
   const quantity = q.value;
-  const requestedModifierNames = (input.modifier_names || []).map((n) => normalizeForMatch(n));
   const allModifiers = menuItem.modifier_groups.flatMap((g) => g.modifiers);
-  const matchedModifiers = allModifiers.filter((m) => requestedModifierNames.includes(normalizeForMatch(m.name)));
+  const matchedModifiers = matchModifiers(allModifiers, input.modifier_names || []);
 
   // Check required modifier groups actually got a selection.
   const missingRequired = menuItem.modifier_groups.filter(
@@ -560,9 +594,8 @@ async function update_item_modifiers(input: { item_name: string; modifier_names?
 
   let matchedModifierNames: string[] = [];
   if (menuItem && input.modifier_names?.length) {
-    const requestedModifierNames = input.modifier_names.map((n) => normalizeForMatch(n));
     const allModifiers = menuItem.modifier_groups.flatMap((g) => g.modifiers);
-    const matchedModifiers = allModifiers.filter((m) => requestedModifierNames.includes(normalizeForMatch(m.name)));
+    const matchedModifiers = matchModifiers(allModifiers, input.modifier_names);
     if (matchedModifiers.length > 0) {
       await must("add modifiers", admin.from("order_item_modifiers").insert(
         matchedModifiers.map((m) => ({ order_item_id: orderItemId, modifier_id: m.id, modifier_name: m.name, price_delta_cents: chargedDeltaCents(menuItem, m, ctx) }))

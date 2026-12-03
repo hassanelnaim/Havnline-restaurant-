@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useBackButton } from "../lib/backButton";
 import { View, Text, TouchableOpacity, FlatList, RefreshControl, StyleSheet, ActivityIndicator } from "react-native";
 import { fetchTodayOrders, closeCashOrder, TodayOrder, MoneyActionType, MoneyActionResult, DashboardDay } from "../lib/api";
 import { CashTenderModal } from "../components/CashTenderModal";
@@ -158,6 +159,8 @@ interface OrderDetailProps {
 
 function OrderDetail({ order, deviceToken, moneyActionToken, onTokenAcquired, onOrderChanged, onBack }: OrderDetailProps) {
   const status = statusLabel(order);
+  // Android Back: close the open order and return to the list.
+  useBackButton(true, onBack);
   const [pendingAction, setPendingAction] = useState<MoneyActionType | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [addingItem, setAddingItem] = useState(false);
@@ -174,6 +177,8 @@ function OrderDetail({ order, deviceToken, moneyActionToken, onTokenAcquired, on
   const cashDue = isCash && order.status !== "cancelled" && !order.cash_collected_at && order.payment_status !== "paid";
   const [cashBusy, setCashBusy] = useState(false);
   const [confirmNoShow, setConfirmNoShow] = useState(false);
+  // Back cancels the "No-show?" question before it leaves the order.
+  useBackButton(confirmNoShow, () => setConfirmNoShow(false));
   const [cashError, setCashError] = useState<string | null>(null);
   const [takingCash, setTakingCash] = useState(false);
 

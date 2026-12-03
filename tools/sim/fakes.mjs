@@ -394,7 +394,10 @@ async function handleAnthropic(req, res, url, body) {
     // Website import and other non-call prompts get a JSON-ish reply.
     if (!reqBody.tools && /menu|website|extract/i.test(JSON.stringify(reqBody.system || "").slice(0, 2000))) out = { text: JSON.stringify({ categories: [] }) };
   } else {
-    const t = script.turns[Math.min(turn, script.turns.length - 1)] || [];
+    // A retry after HavnLine's order check can follow its own script: checkTurns[turn].
+    const lastUserText = textOf(plainUsers[plainUsers.length - 1]?.m.content || "");
+    const checkT = /\[HavnLine check:/.test(lastUserText) && script.checkTurns ? script.checkTurns[turn] : null;
+    const t = checkT || script.turns[Math.min(turn, script.turns.length - 1)] || [];
     out = t[step] || t[t.length - 1] || { text: "Okay." };
     script.seen = script.seen || [];
     script.seen.push({ turn, step, user: textOf(plainUsers[plainUsers.length - 1]?.m.content || "").slice(0, 300) });

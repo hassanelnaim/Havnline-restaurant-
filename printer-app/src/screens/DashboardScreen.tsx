@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useBackButton } from "../lib/backButton";
 import { View, Text, ScrollView, RefreshControl, StyleSheet, ActivityIndicator, TouchableOpacity } from "react-native";
 import { fetchDashboard, fetchDaySummary, DashboardDay } from "../lib/api";
 import { getPrinterIp } from "../lib/storage";
@@ -42,6 +43,11 @@ export function DashboardScreen({ deviceToken, businessName }: Props) {
 
   const [showCalendar, setShowCalendar] = useState(false);
   const [otherDateKey, setOtherDateKey] = useState<string | null>(null);
+  // Back closes a looked-up day, then the calendar, before leaving the tab.
+  useBackButton(showCalendar || otherDateKey !== null, () => {
+    if (otherDateKey !== null) setOtherDateKey(null);
+    else setShowCalendar(false);
+  });
   const [otherDay, setOtherDay] = useState<DashboardDay | null>(null);
   const [otherLoading, setOtherLoading] = useState(false);
   const [otherError, setOtherError] = useState<string | null>(null);

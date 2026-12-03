@@ -199,7 +199,9 @@ export function checkItemChoice(
     // ...or with the speech recogniser splitting or joining words
     // differently ("cheese burger" for Cheeseburger).
     const compact = (xs: Iterable<string>) => Array.from(xs).join("");
-    const saidCompact = customerTexts.map((t) => compact(words(t).map(stem))).join("|");
+    // "Superman's breakfast" for Super Man's Breakfast: drop the possessive
+    // so the joined-up word lines up with the menu's split one.
+    const saidCompact = customerTexts.map((t) => compact(words(t.replace(/['’]s\b/gi, "")).map(stem))).join("|");
     if (saidCompact.includes(compact(chosenTokens))) return { ok: true };
   }
 

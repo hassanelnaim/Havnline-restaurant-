@@ -4,6 +4,7 @@ import { runTurn, type ConversationMessage, type RunTurnResult } from "./claude"
 import { TOOL_HANDLERS, type ToolContext } from "./tools";
 import { amountsIn, correctPrices, knownPrices } from "./priceCheck";
 import { unsureNote } from "./noise";
+import { claimNote, claimedItems, orderLines, unbackedClaims } from "./orderClaims";
 import { allergiesOnCall, allergyFromSpeech, askedAboutAllergy, findAllergyMentions, headsUpLine, unsaidMentions, type AllergyMention } from "./allergyCheck";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { loadCurrentOrder } from "./orderState";
@@ -246,7 +247,10 @@ export async function handleTurn(
     // add_item_to_order. Taken from the rows already loaded above, so this
     // costs no extra database work.
     const priorRows = priorMessages || [];
-    const recentCustomer = priorRows.filter((m) => m.role === "customer").slice(-2).map((m) => m.content).reverse();
+    // The caller's last several lines: an item named a few turns back
+    // ("Superman's breakfast", then a back-and-forth about its sides) still
+    // counts as named when it's finally added (launch call, Dec 3).
+    const recentCustomer = priorRows.filter((m) => m.role === "customer").slice(-8).map((m) => m.content).reverse();
     const lastAi = [...priorRows].reverse().find((m) => m.role === "ai");
     const recentWords = { customer: [userMessage, ...recentCustomer], lastAssistant: lastAi ? lastAi.content : null };
 
@@ -270,6 +274,11 @@ export async function handleTurn(
       // saved conversation keeps exactly what was heard.
       const forModel = channel === "phone" ? userMessage + unsureNote(options.confidence ?? null) : userMessage;
       result = await runTurn(history, forModel, toolCtx, { currentOrder, callerNote });
+      // Never tell the caller something is on the order when it isn't
+      // (lib/ai/orderClaims.ts): one more go with a plain note if so.
+      result = await ensureClaimsBacked(result, toolCtx, async (note) =>
+        runTurn(history, forModel + note, toolCtx, { currentOrder: await loadCurrentOrder(callId), callerNote })
+      );
     } finally {
       await saveCustomerMessage;
     }
@@ -434,6 +443,52 @@ async function ensurePricesRight(result: RunTurnResult, toolCtx: ToolContext): P
     return { ...result, reply: checked.reply };
   } catch (err) {
     console.error("[price check] failed; reply left as is:", err);
+    return result;
+  }
+}
+
+/**
+ * The reply may only say an item is on the order if it is. A claim the
+ * order doesn't back up gets one retry with a note naming what's missing;
+ * if the retry still claims it, those sentences are left out.
+ */
+async function ensureClaimsBacked(
+  result: RunTurnResult,
+  toolCtx: ToolContext,
+  retry: (note: string) => Promise<RunTurnResult>
+): Promise<RunTurnResult> {
+  const menu = toolCtx.context.menu;
+  const check = async (r: RunTurnResult) => {
+    const claims = claimedItems(r.reply, menu);
+    if (!claims.length) return [];
+    const lines = await orderLines(toolCtx.callId, menu);
+    return lines === null ? [] : unbackedClaims(claims, lines);
+  };
+  try {
+    const missing = await check(result);
+    if (!missing.length) return result;
+    console.warn(`[order check] call ${toolCtx.callId}: reply claimed ${missing.map((m) => `${m.item}${m.combo ? " (combo)" : ""}`).join(", ")} but the order doesn't have it; asking the AI again | "${result.reply}"`);
+    const second = await retry(claimNote(missing));
+    const merged: RunTurnResult = {
+      ...second,
+      toolCalls: [...result.toolCalls, ...second.toolCalls],
+      stats: result.stats && second.stats ? {
+        ...second.stats,
+        modelCalls: result.stats.modelCalls + second.stats.modelCalls,
+        modelMs: result.stats.modelMs + second.stats.modelMs,
+        toolMs: result.stats.toolMs + second.stats.toolMs,
+      } : second.stats ?? result.stats,
+    };
+    const still = await check(merged);
+    if (!still.length) return merged;
+    // Still not on the order: leave those sentences out rather than say them.
+    const bad = new Set(still.map((c) => c.sentence));
+    const sentences = merged.reply.match(/(?:[^.!?]|\.(?=\d))+[.!?]*\s*/g) || [merged.reply];
+    const kept = sentences.filter((x) => !bad.has(x.trim())).join("").trim();
+    console.warn(`[order check] call ${toolCtx.callId}: still claimed after the retry; left out: ${[...bad].join(" | ")}`);
+    return { ...merged, reply: kept || "Sorry, I haven't been able to add that yet. Could you tell me again what you'd like?" };
+  } catch (err) {
+    console.error("[order check] failed; reply left as is:", err);
     return result;
   }
 }

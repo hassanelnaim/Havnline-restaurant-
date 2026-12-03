@@ -186,7 +186,9 @@ function subjectOf(text: string, known: KnownPrices): Subject {
   const comboItems = combo ? (items.filter((i) => i.combo.length).length ? items.filter((i) => i.combo.length) : [lastComboItem(known)].filter((i): i is ItemPrices => Boolean(i))) : [];
   // "If you make it a combo it's $14.99 total": both a combo and a total.
   // The combo's prices are allowed, and no total is ever swapped in for it.
-  if (TOTAL_WORD.test(s) && known.orderTotals.size) return { kind: "total", items: [...items, ...comboItems.filter((c) => !items.includes(c))], mentionsCombo: combo };
+  // A total with no order behind it is never true; it's still a total
+  // sentence (so no other price gets swapped in), and gets left out below.
+  if (TOTAL_WORD.test(s)) return { kind: "total", items: [...items, ...comboItems.filter((c) => !items.includes(c))], mentionsCombo: combo };
   if (combo && comboItems.length) return { kind: "combo", items: comboItems };
   if (items.length) return { kind: "items", items };
   return { kind: "unknown", items: [] };
@@ -224,6 +226,7 @@ function rightAmountFor(text: string, subject: Subject, known: KnownPrices, raw:
     // could be either: leave it out rather than guess.
     const hypothetical = /\b(would|if|instead|could|with the combo|make it|make that|as a combo)\b/.test(s);
     if ((subject.mentionsCombo && hypothetical) || !isTotalAmount(text, raw)) return null;
+    if (!known.orderTotals.size) return null; // no order yet: nothing true to put in its place
     if (/\b(before tax|subtotal)\b/.test(s)) return known.order.subtotalCents;
     return known.order.totalCents ?? known.order.subtotalCents;
   }

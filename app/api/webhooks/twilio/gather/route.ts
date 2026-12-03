@@ -108,7 +108,11 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
   // real answer Twilio scored low still gets through on the second try.
   const confidence = parseConfidence(params.Confidence);
   const afterNoise = request.nextUrl.searchParams.get("noise") === "1";
-  if (!afterNoise && confidence !== null && confidence < NOISE_CONFIDENCE && speechResult.trim().split(/\s+/).length <= 2) {
+  // Never right after the AI asked for a name, a number or a spelling: a
+  // name like "Mark" or "Hassan, Hassan" is short and often scored low
+  // (both were dropped as noise on Dec 3).
+  const askedForAnswerWithNoMenuWord = /\b(name|number|spell|phone|digits|address)\b/i.test(lastAiTurn.content || "");
+  if (!afterNoise && !askedForAnswerWithNoMenuWord && confidence !== null && confidence < NOISE_CONFIDENCE && speechResult.trim().split(/\s+/).length <= 2) {
     if (isLikelyNoise(speechResult, confidence, menuWords(await menuNamesFor(call.business_id)))) {
       timer.set("path", "noise");
       console.log(`[noise] call ${shortId(callId)}: ignored "${speechResult}" (confidence ${confidence})`);
