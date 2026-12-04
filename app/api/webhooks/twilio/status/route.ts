@@ -6,6 +6,22 @@ import { getRequestUrl } from "@/lib/ai/twimlHelpers";
 import { sendCallNotificationEmail } from "@/lib/notifications/call-email";
 import { reportCallErrors } from "@/lib/monitoring/callErrorReport";
 import { settleWithin, sendPlatformAlert } from "@/lib/monitoring/platformAlert";
+import { logEvent } from "@/lib/monitoring/callLog";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+const OUTCOME_WORDS: Record<string, string> = {
+  order_placed: "order placed",
+  question_answered: "question answered",
+  escalated: "needs a call back",
+  no_action: "no order",
+  missed: "missed",
+};
+
+function lengthText(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m ? `${m}m ${s}s` : `${s}s`;
+}
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -55,6 +71,18 @@ export async function POST(request: NextRequest) {
     // not also skip the end-of-call email and the Twilio error report.
     try {
       await endCall(callId, duration);
+      if (resolved) {
+        const { data: ended } = await createAdminClient().from("calls").select("outcome").eq("id", callId).maybeSingle();
+        const outcome = ended?.outcome ? OUTCOME_WORDS[ended.outcome] || ended.outcome.replace(/_/g, " ") : "no outcome";
+        logEvent({
+          businessId: resolved.businessId,
+          callId,
+          level: callStatus === "failed" ? "warn" : "info",
+          kind: "call",
+          message: `Call ended · ${lengthText(duration)} · ${outcome}${callStatus !== "completed" ? ` (${callStatus})` : ""}`,
+          data: { callStatus, duration },
+        });
+      }
     } catch (err) {
       console.error("[twilio-status] endCall failed:", err);
       await settleWithin(
@@ -81,6 +109,7 @@ export async function POST(request: NextRequest) {
     }
   } else if (TERMINAL_STATUSES.includes(callStatus)) {
     console.error(`[twilio-status] could not match ended call ${params.CallSid} from ${params.From} to a call record`);
+    if (resolved) logEvent({ businessId: resolved.businessId, level: "warn", kind: "call", message: `A call from ${params.From || "unknown"} ended but couldn't be matched to a call record`, data: { callSid: params.CallSid || null, callStatus } });
   }
 
   // Independent of the block above (which needs a callId this callback

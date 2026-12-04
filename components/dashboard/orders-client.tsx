@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { ReportProblemButton } from "@/components/dashboard/report-problem";
 import { formatDateTime, formatDateWithWeekday, formatCents } from "@/lib/format";
 
 export function OrdersClient({
@@ -232,6 +233,11 @@ export function OrdersClient({
                     <Button size="sm" variant="ghost" onClick={() => setRefundOrderId(order.id)}>
                       <Undo2 className="h-3.5 w-3.5" /> Refund
                     </Button>
+                  )}
+                  {order.call_id && (
+                    <div className="ml-auto">
+                      <ReportProblemButton callId={order.call_id} />
+                    </div>
                   )}
                 </div>
               </CardContent>

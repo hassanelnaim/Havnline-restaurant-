@@ -5,6 +5,7 @@ import { authenticateDevice } from "@/lib/integrations/printer-app";
 import { verifyMoneyActionToken } from "@/lib/security/moneyActionToken";
 import { processOrderRefund } from "@/lib/billing/orderRefund";
 import { refundCashOrder } from "@/lib/orders/cashOrders";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 
@@ -68,12 +69,22 @@ async function handlePOST(request: NextRequest, ctx: { params: Promise<{ id: str
   // A cash order's money goes back over the counter (lib/orders/cashOrders.ts);
   // everything else is a real Stripe refund.
   const admin = createAdminClient();
-  const { data: kind } = await admin.from("orders").select("payment_method").eq("id", params.id).eq("business_id", device.businessId).maybeSingle();
+  const { data: kind } = await admin.from("orders").select("payment_method, call_id").eq("id", params.id).eq("business_id", device.businessId).maybeSingle();
   const isCash = kind?.payment_method === "cash";
   const result = isCash
     ? await refundCashOrder(device.businessId, params.id, amountCents, reason)
     : await processOrderRefund(device.businessId, params.id, amountCents, reason, { refundedByUserId: null });
-  if (!result.success) return NextResponse.json(result, { status: 400 });
+  if (!result.success) {
+    logEvent({ businessId: device.businessId, callId: kind?.call_id || null, level: "warn", kind: "tablet", message: `Tablet: ${actionType} refused: ${result.error || "unknown"}`, data: { orderId: params.id, amountCents: amountCents ?? null } });
+    return NextResponse.json(result, { status: 400 });
+  }
+  logEvent({
+    businessId: device.businessId,
+    callId: kind?.call_id || null,
+    kind: "tablet",
+    message: `Tablet: ${actionType === "discount" ? "discount" : isCash ? "cash refund" : "card refund"} $${((result.refundedCents || 0) / 100).toFixed(2)} · ${reason}`,
+    data: { orderId: params.id },
+  });
 
   // Audit trail (migration 021) — best-effort. The refund itself
   // already succeeded and is recorded on the order row; failing to

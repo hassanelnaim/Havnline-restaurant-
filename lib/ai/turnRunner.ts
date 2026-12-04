@@ -4,6 +4,7 @@ import { buildTurnResponseTwiml, errorFallbackTwiml, sayLine, twiml, escapeXml, 
 import { runAfterResponse } from "@/lib/runtime/afterResponse";
 import { getSiteUrl } from "@/lib/env";
 import type { Timer } from "@/lib/monitoring/timing";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 /**
  * Twilio gives each webhook 15 seconds. A turn normally takes 2 to 6, but
@@ -60,6 +61,7 @@ export async function runPhoneTurn(input: {
   }
 
   timer.set("deadline", "redirected");
+  logEvent({ businessId, callId, level: "warn", kind: "slow", message: `The AI took over ${Math.round(TURN_DEADLINE_MS / 1000)}s to answer: caller heard "Just a moment"` });
   const waitUrl = withCallKey(`${SITE_URL}/api/webhooks/twilio/turn-wait?callId=${callId}&seq=${seq}&n=1`, callId);
   return twiml(`<Response>
   ${sayLine(voice, "Just a moment.", businessId)}

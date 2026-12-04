@@ -6,6 +6,9 @@ import type { PendingAddendumItem } from "@/lib/billing/orderItemAddition";
 import { smsClient } from "@/lib/integrations/sms";
 import { sendOrderAttentionEmail, sendOrderRefundedEmail } from "@/lib/notifications/account-email";
 import { sendPlatformAlert, settleWithin } from "@/lib/monitoring/platformAlert";
+import { logEvent } from "@/lib/monitoring/callLog";
+
+const money = (cents: number | null | undefined) => `$${((cents || 0) / 100).toFixed(2)}`;
 import { feeOwedForRefund, getApplicationFee, accountForPayment } from "@/lib/billing/stripeConnect";
 import { getStripeClient } from "@/lib/billing/stripe";
 import type { OrderWithItems } from "@/lib/database/types";
@@ -159,7 +162,10 @@ export async function handleOrderPaid(eventId: string, eventAccount: string | nu
     paymentIntentId: order.stripe_payment_intent_id,
     amountCents: order.total_cents,
   });
-  if (mismatch) return alertMismatch("order", orderId, eventId, mismatch);
+  if (mismatch) {
+    logEvent({ businessId: order.business_id, callId: order.call_id, level: "error", kind: "payment", message: `A payment event for this order was ignored: ${mismatch}`, data: { orderId, eventId } });
+    return alertMismatch("order", orderId, eventId, mismatch);
+  }
   if (!payment.paid) {
     // Delayed payment methods report "completed" before the money arrives;
     // checkout.session.async_payment_succeeded follows when it does.
@@ -190,6 +196,8 @@ export async function handleOrderPaid(eventId: string, eventAccount: string | nu
     if (error) throw new Error(`could not re-read order ${orderId}: ${error.message}`);
     if (!now || now.payment_status !== "paid") return;
     current = now;
+  } else {
+    logEvent({ businessId: current.business_id, callId: current.call_id, kind: "payment", message: `Paid ${money(current.total_cents)} by card · ${current.customer_name || "customer"}`, data: { orderId } });
   }
 
   // Paid after the restaurant voided it (customer paid in the seconds
@@ -204,6 +212,7 @@ export async function handleOrderPaid(eventId: string, eventAccount: string | nu
       .select("id")
       .maybeSingle();
     if (flagged) {
+      logEvent({ businessId: current.business_id, callId: current.call_id, level: "warn", kind: "payment", message: `Paid ${money(current.total_cents)} after the order was voided: not sent to the kitchen, owner emailed`, data: { orderId } });
       await sendOrderAttentionEmail({
         businessId: current.business_id,
         subject: "an order was paid after it was voided",
@@ -233,8 +242,10 @@ export async function handleOrderPaid(eventId: string, eventAccount: string | nu
     const queued = await queuePrintJob(fullOrder, business);
     if (queued.success) {
       await admin.from("orders").update({ status: "submitted", submitted_at: new Date().toISOString(), submit_error: null }).eq("id", orderId).eq("status", "confirmed");
+      if (claimed) logEvent({ businessId: current.business_id, callId: current.call_id, kind: "kitchen", message: "Paid order sent to the tablet", data: { orderId } });
     } else {
       await admin.from("orders").update({ submit_error: queued.error }).eq("id", orderId);
+      logEvent({ businessId: current.business_id, callId: current.call_id, level: "error", kind: "kitchen", message: `Paid order could NOT be sent to the tablet: ${queued.error}`, data: { orderId } });
     }
   }
 
@@ -254,7 +265,10 @@ export async function handleOrderPaid(eventId: string, eventAccount: string | nu
     if (textClaim) {
       const smsBody = `Payment received at ${business.name}! Total: $${(current.total_cents / 100).toFixed(2)}. We'll have it ready for pickup soon. Msg&data rates may apply. Reply HELP for help, STOP to cancel.`;
       const sent = await smsClient.send(current.business_id, current.phone, smsBody);
-      if (!sent.sent) console.error(`[stripe-connect] payment-received text for order ${orderId} not sent: ${sent.reason}`);
+      if (!sent.sent) {
+        console.error(`[stripe-connect] payment-received text for order ${orderId} not sent: ${sent.reason}`);
+        logEvent({ businessId: current.business_id, callId: current.call_id, level: "warn", kind: "text", message: `"Payment received" text not sent: ${sent.reason}`, data: { orderId } });
+      }
     }
   }
 }
@@ -372,6 +386,7 @@ export async function handleChargeRefunded(eventAccount: string | null | undefin
     .select("id")
     .maybeSingle();
   if (updated) {
+    logEvent({ businessId: order.business_id, callId: order.call_id, kind: "payment", message: `Card refund recorded: ${money(refunded - (order.amount_refunded_cents || 0))}${fullyRefunded ? " (fully refunded)" : ""}`, data: { orderId: order.id } });
     await sendOrderRefundedEmail({
       businessId: order.business_id,
       orderId: order.id,
@@ -414,6 +429,7 @@ export async function handleDispute(eventAccount: string | null | undefined, dis
   if (!order) return;
   const admin = createAdminClient();
   await admin.from("orders").update({ dispute_status: dispute.status }).eq("id", order.id);
+  logEvent({ businessId: order.business_id, callId: order.call_id, level: opened ? "error" : "info", kind: "payment", message: opened ? `Customer disputed ${money(dispute.amount)} (${dispute.reason.replace(/_/g, " ")})` : `Dispute closed: ${dispute.status.replace(/_/g, " ")}`, data: { orderId: order.id } });
   if (opened) {
     await sendOrderAttentionEmail({
       businessId: order.business_id,

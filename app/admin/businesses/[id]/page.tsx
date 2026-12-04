@@ -2,7 +2,7 @@ import { requirePlatformAdmin } from "@/lib/supabase/platform-admin";
 import { BusinessActions } from "@/components/admin/business-actions";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Bot, DollarSign, PhoneCall, ClipboardList, CreditCard, FileCheck2 } from "lucide-react";
+import { ArrowLeft, Bot, DollarSign, PhoneCall, ClipboardList, CreditCard, FileCheck2, ScrollText } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/server";
 import { mockAdminBusinessDetails, mockCalls, mockOrders } from "@/lib/mock/data";
@@ -84,6 +84,9 @@ export default async function PlatformBusinessDetailPage(props: { params: Promis
         </div>
         <div className="flex items-center gap-3">
           <StatusEditor businessId={business.id} currentStatus={business.subscription_status} />
+          <Link href={`/admin/businesses/${business.id}/logs`} data-testid="open-logs" className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-[12.5px] font-medium text-ink hover:bg-paper">
+            <ScrollText className="h-3.5 w-3.5" /> Logs
+          </Link>
           <Link href={`/admin/messages?to=${business.id}`} className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-[12.5px] font-medium text-ink hover:bg-paper">
             Send message
           </Link>

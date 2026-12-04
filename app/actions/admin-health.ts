@@ -1,5 +1,6 @@
 "use server";
 
+import { runMorningReport } from "@/lib/monitoring/morningReport";
 import { revalidatePath } from "next/cache";
 import { billCashOrderFees } from "@/lib/billing/cashFees";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -46,8 +47,9 @@ function done(message?: string): HealthActionResult {
 export async function runJobNowAction(job: CronJob): Promise<HealthActionResult> {
   const denied = await guard();
   if (denied) return denied;
-  if (job !== "cleanup" && job !== "weekly-digest" && job !== "cash-fees") return { success: false, error: "Unknown job." };
-  const work = job === "cleanup" ? runNightlyCleanup : job === "weekly-digest" ? runWeeklyDigestJob : () => billCashOrderFees();
+  if (job !== "cleanup" && job !== "weekly-digest" && job !== "cash-fees" && job !== "morning-report") return { success: false, error: "Unknown job." };
+  const work =
+    job === "cleanup" ? runNightlyCleanup : job === "weekly-digest" ? runWeeklyDigestJob : job === "morning-report" ? () => runMorningReport() : () => billCashOrderFees();
   const outcome = await runCronJob(job, "manual", work);
   revalidatePath("/admin/health");
   return outcome.ok ? { success: true, message: "Finished." } : { success: false, error: "Ran with errors. See the result below." };

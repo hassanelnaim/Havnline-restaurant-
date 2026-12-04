@@ -2,6 +2,8 @@ import { guardRoute } from "@/lib/api/routeGuard";
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/integrations/printer-app";
 import { closeCashOrder } from "@/lib/orders/cashOrders";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +34,20 @@ async function handlePOST(request: NextRequest, ctx: { params: Promise<{ id: str
     return NextResponse.json({ success: false, error: "Enter the cash given." }, { status: 400 });
   }
   const result = await closeCashOrder(device.businessId, id, action, tendered);
+  if (result.success) {
+    const { data: o } = await createAdminClient().from("orders").select("call_id, total_cents, customer_name").eq("id", id).maybeSingle();
+    const total = `$${((o?.total_cents || 0) / 100).toFixed(2)}`;
+    logEvent({
+      businessId: device.businessId,
+      callId: o?.call_id || null,
+      kind: "tablet",
+      message:
+        action === "paid"
+          ? `Tablet: paid in cash ${total}${typeof tendered === "number" ? ` · given $${(tendered / 100).toFixed(2)}` : ""}`
+          : `Tablet: marked a no-show (${o?.customer_name || "customer"}, ${total})`,
+      data: { orderId: id },
+    });
+  }
   return NextResponse.json(result, { status: result.success ? 200 : 409 });
 }
 

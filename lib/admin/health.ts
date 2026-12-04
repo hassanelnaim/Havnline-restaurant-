@@ -40,6 +40,7 @@ const JOBS: { job: CronJob; label: string; schedule: string }[] = [
   { job: "cleanup", label: "Nightly cleanup", schedule: "Every night at 7:30 UTC" },
   { job: "weekly-digest", label: "Weekly digest emails", schedule: "Every day at 13:00 UTC, one email per restaurant per week" },
   { job: "cash-fees", label: "Fees on cash orders", schedule: "Every night at 8:15 UTC, added to each restaurant's next monthly invoice" },
+  { job: "morning-report", label: "Morning problem report", schedule: "Every day at 12:00 UTC (7 AM Eastern), one email, only if something went wrong" },
 ];
 
 // Both jobs run daily; a little slack for Vercel starting a cron late.
@@ -418,6 +419,7 @@ const MIGRATIONS: { key: string; label: string }[] = [
   { key: "m052", label: "052 cash at pickup and no-shows" },
   { key: "m053", label: "053 sales count partly refunded orders" },
   { key: "m054", label: "054 cash given and change on cash orders" },
+  { key: "m055", label: "055 HavnLine logs and problem reports" },
 ];
 
 export async function getSetupChecks(): Promise<SetupCheck[]> {

@@ -12,6 +12,7 @@ import { isFarewell, saysGoodbye, POST_ORDER_GOODBYE, CALL_CAP_LINE, STILL_THERE
 import { warmResponse } from "@/lib/ai/warmup";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { getSiteUrl } from "@/lib/env";
+import { logEvent, quote } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -87,11 +88,13 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
     const missed = readMissParam(request.nextUrl);
     timer.set("path", "no_speech");
     if (missed >= MAX_MISSED_LISTENS) {
+      logEvent({ businessId: call.business_id, callId, level: "warn", kind: "call", message: "Heard nothing again: hung up (\"I'm not able to hear you\")" });
       return twiml(`<Response>
   ${sayLine(voice, "I'm not able to hear you — please call back. Goodbye.", call.business_id)}
   <Hangup/>
 </Response>`);
     }
+    logEvent({ businessId: call.business_id, callId, kind: "noise", message: "Heard nothing: asked if they're still there" });
     return twiml(`<Response>
   ${speechGatherOpen(gatherActionUrl(callId, seq, missed + 1), 15, { retryOnSilence: true, businessId: call.business_id })}
     ${sayLine(voice, STILL_THERE_LINE, call.business_id)}
@@ -116,6 +119,7 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
     if (isLikelyNoise(speechResult, confidence, menuWords(await menuNamesFor(call.business_id)))) {
       timer.set("path", "noise");
       console.log(`[noise] call ${shortId(callId)}: ignored "${speechResult}" (confidence ${confidence})`);
+      logEvent({ businessId: call.business_id, callId, kind: "noise", message: `Ignored background sound ${quote(speechResult)} (${Math.round(confidence * 100)}% sure): repeated the last line`, data: { heard: speechResult, confidence } });
       const again = lastAiTurn.content || "Sorry, I didn't catch that. Could you say it again?";
       return twiml(`<Response>
   ${speechGatherOpen(`${gatherActionUrl(callId, seq)}&noise=1`, 15, { retryOnSilence: true, businessId: call.business_id, bargeIn: letCallerInterrupt(again) })}
@@ -136,6 +140,7 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
   // Twilio's 4-hour limit. A real order takes a few minutes.
   if (callTooLong(state.call.started_at, seq)) {
     timer.set("path", "call_cap");
+    logEvent({ businessId: call.business_id, callId, level: "warn", kind: "call", message: "Call ran past the time limit: hung up" });
     return twiml(`<Response>
   ${sayLine(voice, CALL_CAP_LINE, call.business_id)}
   <Hangup/>
@@ -152,6 +157,7 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
       { call_id: callId, role: "ai", content: POST_ORDER_GOODBYE },
     ]);
     timer.set("path", "farewell");
+    logEvent({ businessId: call.business_id, callId, kind: "call", message: `Caller said goodbye after ordering ${quote(speechResult)}: hung up` });
     return twiml(`<Response>
   ${sayLine(voice, POST_ORDER_GOODBYE, call.business_id)}
   <Hangup/>

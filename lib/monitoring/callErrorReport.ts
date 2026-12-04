@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchCallErrorAlerts } from "@/lib/monitoring/twilioCallAlerts";
 import { sendPlatformAlert } from "@/lib/monitoring/platformAlert";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 /**
  * Run when Twilio says a call has ended: asks Twilio whether it recorded
@@ -19,7 +20,20 @@ export async function reportCallErrors(input: {
   if (alerts.length === 0) return;
 
   const admin = createAdminClient();
-  const { data: business } = await admin.from("businesses").select("name").eq("id", input.businessId).maybeSingle();
+  const [{ data: business }, { data: callRow }] = await Promise.all([
+    admin.from("businesses").select("name").eq("id", input.businessId).maybeSingle(),
+    admin.from("calls").select("id").eq("business_id", input.businessId).eq("twilio_call_sid", input.callSid).maybeSingle(),
+  ]);
+  for (const a of alerts.slice(0, 10)) {
+    logEvent({
+      businessId: input.businessId,
+      callId: callRow?.id || null,
+      level: "error",
+      kind: "twilio",
+      message: `Twilio error ${a.errorCode || "unknown"}: ${a.message || "no message"}`,
+      data: { callSid: input.callSid, callStatus: input.callStatus, url: a.requestUrl || null, docs: a.moreInfo || null },
+    });
+  }
 
   const codes = Array.from(new Set(alerts.map((a) => a.errorCode || "unknown")));
   const first = alerts[0];

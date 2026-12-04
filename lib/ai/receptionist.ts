@@ -5,6 +5,7 @@ import { TOOL_HANDLERS, type ToolContext } from "./tools";
 import { amountsIn, correctPrices, knownPrices } from "./priceCheck";
 import { unsureNote } from "./noise";
 import { claimNote, claimedItems, orderLines, unbackedClaims } from "./orderClaims";
+import { logEvent, quote, toolOutcome } from "@/lib/monitoring/callLog";
 import { allergiesOnCall, allergyFromSpeech, askedAboutAllergy, findAllergyMentions, headsUpLine, unsaidMentions, type AllergyMention } from "./allergyCheck";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { loadCurrentOrder } from "./orderState";
@@ -321,6 +322,7 @@ export async function handleTurn(
       tool_call: encodeToolCalls(result.toolCalls),
     });
     timer.mark("save_reply");
+    logTurn({ businessId, callId, channel, heard: userMessage, confidence: options.confidence ?? null, result, elapsedMs: timer.elapsed() });
 
     return { ...result, turnCount: priorCustomerCount + 1 };
   } finally {
@@ -414,7 +416,14 @@ async function ensureAllergyHandled(result: RunTurnResult, allergyThisTurn: stri
   if (ranHere && !/allerg/i.test(reply)) reply = `${ALLERGY_LINE} ${reply}`.trim();
   if (unsaid.length) reply = `${headsUpLine(unsaid, { ask: !reply })} ${reply}`.trim();
   if (reply === result.reply.trim() && toolCalls === result.toolCalls) return result;
-  if (unsaid.length || ranHere) console.log(`[allergy] call ${toolCtx.callId}: ${ranHere ? "ran the check in code" : "AI ran it"}; added ${unsaid.length} warning(s) the reply left out`);
+  if (unsaid.length || ranHere) {
+    console.log(`[allergy] call ${toolCtx.callId}: ${ranHere ? "ran the check in code" : "AI ran it"}; added ${unsaid.length} warning(s) the reply left out`);
+    logEvent({
+      businessId: toolCtx.businessId, callId: toolCtx.callId, level: "info", kind: "allergy",
+      message: `${allergyThisTurn ? `Allergy heard: ${allergyThisTurn}. ` : ""}${ranHere ? "Checked in code (the AI skipped it). " : ""}${unsaid.length ? `Added ${unsaid.length} warning(s) the AI left out.` : ""}`.trim(),
+      data: { unsaid },
+    });
+  }
   return { ...result, reply, toolCalls };
 }
 
@@ -440,9 +449,15 @@ async function ensurePricesRight(result: RunTurnResult, toolCtx: ToolContext): P
       `[price check] call ${toolCtx.callId}: ${checked.wrong.map((w) => `said ${w.said}${w.fixedTo ? `, fixed to ${w.fixedTo}` : ", sentence left out"} in "${w.sentence}"`).join("; ")}` +
         ` | order subtotal ${known.order.subtotalCents ?? "none"} | reply now: "${checked.reply}"`
     );
+    logEvent({
+      businessId: toolCtx.businessId, callId: toolCtx.callId, level: "warn", kind: "price check",
+      message: checked.wrong.map((w) => `Said ${w.said}${w.fixedTo ? `, fixed to ${w.fixedTo}` : ", sentence left out"}`).join("; "),
+      data: { wrong: checked.wrong, subtotalCents: known.order.subtotalCents, before: result.reply, after: checked.reply },
+    });
     return { ...result, reply: checked.reply };
   } catch (err) {
     console.error("[price check] failed; reply left as is:", err);
+    logEvent({ businessId: toolCtx.businessId, callId: toolCtx.callId, level: "error", kind: "error", message: `Price check failed: ${String((err as Error)?.message || err).slice(0, 200)}` });
     return result;
   }
 }
@@ -468,6 +483,11 @@ async function ensureClaimsBacked(
     const missing = await check(result);
     if (!missing.length) return result;
     console.warn(`[order check] call ${toolCtx.callId}: reply claimed ${missing.map((m) => `${m.item}${m.combo ? " (combo)" : ""}`).join(", ")} but the order doesn't have it; asking the AI again | "${result.reply}"`);
+    logEvent({
+      businessId: toolCtx.businessId, callId: toolCtx.callId, level: "warn", kind: "order check",
+      message: `AI said ${missing.map((m) => `${m.item}${m.combo ? " (combo)" : ""}`).join(", ")} was on the order, but it wasn't. Sent back to fix it.`,
+      data: { reply: result.reply, missing },
+    });
     const second = await retry(claimNote(missing));
     const merged: RunTurnResult = {
       ...second,
@@ -486,9 +506,60 @@ async function ensureClaimsBacked(
     const sentences = merged.reply.match(/(?:[^.!?]|\.(?=\d))+[.!?]*\s*/g) || [merged.reply];
     const kept = sentences.filter((x) => !bad.has(x.trim())).join("").trim();
     console.warn(`[order check] call ${toolCtx.callId}: still claimed after the retry; left out: ${[...bad].join(" | ")}`);
+    logEvent({ businessId: toolCtx.businessId, callId: toolCtx.callId, level: "error", kind: "order check", message: `Still claimed after the retry, so left out: ${[...bad].join(" ")}`, data: { reply: merged.reply } });
     return { ...merged, reply: kept || "Sorry, I haven't been able to add that yet. Could you tell me again what you'd like?" };
   } catch (err) {
     console.error("[order check] failed; reply left as is:", err);
     return result;
+  }
+}
+
+/**
+ * One log line per turn (Admin › Restaurants › Logs): what was heard, what
+ * the AI said, which actions it took, plus a warning line for each action
+ * that didn't work and an order line when one was placed.
+ */
+function logTurn(input: {
+  businessId: string;
+  callId: string;
+  channel: string;
+  heard: string;
+  confidence: number | null;
+  result: RunTurnResult;
+  elapsedMs: number;
+}): void {
+  const { businessId, callId, result } = input;
+  const tools = result.toolCalls.map((t) => ({ name: t.name, input: t.input, ...toolOutcome(t.result) }));
+  const failed = tools.filter((t) => !t.ok);
+  const sure = input.confidence === null ? "" : ` (${Math.round(input.confidence * 100)}% sure)`;
+  logEvent({
+    businessId, callId, kind: "turn",
+    level: failed.length ? "warn" : "info",
+    message: `Heard ${quote(input.heard)}${sure} → said ${quote(result.reply)}${tools.length ? ` · ${tools.map((t) => (!t.ok ? `${t.name} ✗` : t.reason ? `${t.name} (asked the caller)` : t.name)).join(", ")}` : ""} · ${(input.elapsedMs / 1000).toFixed(1)}s`,
+    data: {
+      channel: input.channel, heard: input.heard, confidence: input.confidence, reply: result.reply, tools,
+      stats: result.stats ? { modelCalls: result.stats.modelCalls, modelMs: result.stats.modelMs, toolMs: result.stats.toolMs } : null,
+      ms: input.elapsedMs,
+    },
+  });
+  for (const t of failed) {
+    const item = (t.input as { item_name?: string } | null)?.item_name;
+    logEvent({ businessId, callId, kind: "tool", level: "warn", message: `${t.name}${item ? ` (${item})` : ""} didn't work: ${t.reason}`, data: { input: t.input } });
+  }
+  for (const t of result.toolCalls) {
+    if (t.name !== "confirm_and_place_order") continue;
+    const r = (t.result || {}) as Record<string, unknown>;
+    if (r.success !== true || r.already_placed) continue;
+    const total = typeof r.total === "number" ? `$${(r.total as number).toFixed(2)}` : "";
+    logEvent({
+      businessId, callId, kind: "order",
+      level: r.cash && r.sent_to_kitchen === false && r.tablet_paired !== false ? "error" : "info",
+      message: r.cash
+        ? `Order placed · ${total} · cash at pickup${r.sent_to_kitchen === false ? (r.tablet_paired === false ? " · no tablet paired, on the dashboard only" : " · could NOT be sent to the tablet") : " · sent to the tablet"}`
+        : r.free_order
+          ? "Order placed · $0.00 (free) · sent to the kitchen"
+          : `Payment link texted · ${total} · goes to the kitchen once paid${r.test_mode ? " (test mode)" : ""}`,
+      data: { result: r },
+    });
   }
 }

@@ -30,6 +30,10 @@ export interface PlatformAlert {
   /** Plain text values — escaped here. */
   rows?: { label: string; value: string }[];
   throttleMinutes?: number;
+  /** The button at the bottom; the admin dashboard if not given. */
+  cta?: { label: string; url: string };
+  /** Replaces the usual "further emails are held back" line. */
+  footerNote?: string;
 }
 
 export type PlatformAlertResult = "sent" | "throttled" | "not_configured" | "failed";
@@ -110,8 +114,8 @@ async function deliverPlatformAlert(alert: PlatformAlert): Promise<PlatformAlert
       heading: alert.heading,
       intro: escapeHtml(alert.intro),
       rows,
-      cta: { label: "Open the admin dashboard", url: `${APP_URL}/admin` },
-      footerNote: `You're getting this because you're the HavnLine platform admin. Further emails about the same problem are held back for ${Math.round(windowMs / 60_000)} minutes.`,
+      cta: alert.cta || { label: "Open the admin dashboard", url: `${APP_URL}/admin` },
+      footerNote: alert.footerNote || `You're getting this because you're the HavnLine platform admin. Further emails about the same problem are held back for ${Math.round(windowMs / 60_000)} minutes.`,
     });
 
     try {

@@ -7,6 +7,7 @@ import { validateTwilioSignature } from "@/lib/integrations/telephony/twilioProv
 import { twiml, sayLine, getRequestUrl } from "@/lib/ai/twimlHelpers";
 import { sendEscalationEmail } from "@/lib/notifications/escalation-email";
 import { settleWithin } from "@/lib/monitoring/platformAlert";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -64,6 +65,7 @@ async function handle(request: NextRequest) {
         .eq("id", callId)
         .eq("outcome", "escalated");
       await admin.from("call_messages").insert({ call_id: callId, role: "system", content: "Live transfer answered by restaurant staff." });
+      logEvent({ businessId: call.business_id, callId, kind: "call", message: "Transfer to the restaurant: answered by staff" });
     }
     return twiml(`<Response><Hangup/></Response>`);
   }
@@ -78,6 +80,7 @@ async function handle(request: NextRequest) {
     const reason = current?.escalation_reason ? `${current.escalation_reason} (${note})` : note;
     await admin.from("calls").update({ outcome: "escalated", escalation_reason: reason }).eq("id", callId);
     await admin.from("call_messages").insert({ call_id: callId, role: "system", content: `Live transfer not answered (${dialCallStatus || "unknown"}).` });
+    logEvent({ businessId: call.business_id, callId, level: "warn", kind: "call", message: `Transfer to the restaurant: nobody answered (${dialCallStatus || "unknown"}); owner emailed to call back` });
     await settleWithin(
       sendEscalationEmail(call.business_id, callId).catch((err) => console.error("Escalation email failed:", err)),
       4000

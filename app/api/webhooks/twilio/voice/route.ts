@@ -16,6 +16,7 @@ import { isTransferLoop, escalationTargetPhone, forwardTargets, isForwardedLegRe
 import { getPauseState } from "@/lib/ai/pause";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { warmCallRoutes } from "@/lib/ai/warmup";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -121,6 +122,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
   timer.mark("lookups");
 
   if (!context) {
+    logEvent({ businessId, level: "error", kind: "call", message: `Call from ${callerNumber} not answered: the restaurant's details couldn't be loaded` });
     return twiml(`<Response><Say>Sorry, this business isn't fully set up yet. Goodbye.</Say><Hangup/></Response>`);
   }
 
@@ -134,6 +136,8 @@ async function handleVoice(request: NextRequest, timer: Timer) {
   // itself back "online". Check is_suspended directly here too, since
   // this is the one place that actually decides whether to answer.
   if (!isOperational || business?.is_suspended || context.ai.status !== "online") {
+    const why = business?.is_suspended ? "the restaurant is suspended" : !isOperational ? `the subscription is ${business?.subscription_status || "missing"}` : "the AI is turned off on the dashboard";
+    logEvent({ businessId, level: "warn", kind: "call", message: `Call from ${callerNumber} not answered: ${why}` });
     return twiml(`<Response><Say>Thanks for calling ${escapeXml(context.business.name)}. We're currently unable to take your call — please try again later.</Say><Hangup/></Response>`);
   }
 
@@ -141,6 +145,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
   const isBlocked = (blockedRes.data || []).some((c) => normalizePhoneDigits(c.phone) === normalizedCallerNumber);
 
   if (isBlocked || isCallFlaggedAsSpam(params.AddOns)) {
+    logEvent({ businessId, kind: "call", message: `Call from ${callerNumber} turned away: ${isBlocked ? "blocked number" : "flagged as spam"}` });
     return twiml(`<Response><Reject reason="rejected"/></Response>`);
   }
 
@@ -155,6 +160,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
     const holiday = (context.closures || []).find((c) => c.closed_on === todayKey);
     const reopens = nextOpenTimeText(context.business, context.hours, closedDates);
     const closedLine = `Hi, thanks for calling ${context.business.name}! We're closed right now${holiday?.note ? ` for ${holiday.note}` : ""}.${reopens ? ` We open again ${reopens}.` : ""} Please call back then. Goodbye!`;
+    logEvent({ businessId, kind: "call", message: `Call from ${callerNumber} while closed: told them we open ${reopens || "later"}` });
     const closedVoice = { voiceId: context.voice?.voice_id, providerVoiceRef: context.voice?.provider_voice_ref, ttsDegraded };
     return twiml(`<Response>
   ${sayLine(closedVoice, closedLine, businessId)}
@@ -172,13 +178,16 @@ async function handleVoice(request: NextRequest, timer: Timer) {
     // One of our own forwarded calls coming back (the phone it rang
     // forwards to HavnLine): refuse it so the other number keeps ringing.
     if (isForwardedLegReturning(callerNumber, params.To || "")) {
+      logEvent({ businessId, kind: "call", message: `Forwarded call coming back from ${callerNumber} refused so the other phone keeps ringing` });
       return twiml(`<Response><Reject reason="busy"/></Response>`);
     }
     const targets = forwardTargets(context.business, params.To || "", callerNumber);
     const name = escapeXml(context.business.name);
     if (targets.length === 0) {
+      logEvent({ businessId, level: "warn", kind: "call", message: `Call from ${callerNumber} while the AI is paused, and no phone to forward to: caller asked to try later` });
       return twiml(`<Response><Say>Thanks for calling ${name}. Our phone ordering is down for a short update. Please try again a little later.</Say><Hangup/></Response>`);
     }
+    logEvent({ businessId, kind: "call", message: `Call from ${callerNumber} while the AI is paused: forwarded to the restaurant's phone` });
     const action = `${SITE_URL}/api/webhooks/twilio/voice-fallback`;
     return twiml(`<Response><Say>Thanks for calling ${name}. Please hold while I connect you to the restaurant.</Say><Dial callerId="${escapeXml(params.To || "")}" timeout="25" action="${escapeXml(action)}" method="POST">${dialNumbersXml(targets)}</Dial></Response>`);
   }
@@ -208,6 +217,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
   }
   if (isTransferLoop({ from: callerNumber, to: dialedNumber, restaurantPhone, recentTransfer })) {
     console.warn(`Rejected looping transfer for business ${businessId}`);
+    logEvent({ businessId, level: "warn", kind: "call", message: `A transferred call came straight back from ${callerNumber} and was refused (the transfer number forwards to HavnLine)` });
     return twiml(`<Response><Reject reason="busy"/></Response>`);
   }
 
@@ -228,6 +238,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
       .gte("started_at", since);
     if ((openCalls ?? 0) >= MAX_OPEN_CALLS_PER_CALLER) {
       timer.set("path", "caller_limit");
+      logEvent({ businessId, level: "warn", kind: "call", message: `Call from ${callerNumber} turned away: already on ${openCalls} calls` });
       const capVoice = { voiceId: context.voice?.voice_id, providerVoiceRef: context.voice?.provider_voice_ref, ttsDegraded };
       return twiml(`<Response>
   ${sayLine(capVoice, ALREADY_ON_LINE_LINE, businessId)}
@@ -265,6 +276,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
     if (ahead.length > MAX_OPEN_CALLS_PER_CALLER && !ahead.slice(0, MAX_OPEN_CALLS_PER_CALLER).includes(callId)) {
       timer.set("path", "caller_limit");
       await admin.from("calls").update({ status: "completed" }).eq("id", callId);
+      logEvent({ businessId, callId, level: "warn", kind: "call", message: `Call from ${callerNumber} turned away: already on ${MAX_OPEN_CALLS_PER_CALLER} calls` });
       const capVoice = { voiceId: context.voice?.voice_id, providerVoiceRef: context.voice?.provider_voice_ref, ttsDegraded };
       return twiml(`<Response>
   ${sayLine(capVoice, ALREADY_ON_LINE_LINE, businessId)}
@@ -274,6 +286,7 @@ async function handleVoice(request: NextRequest, timer: Timer) {
   }
 
   await admin.from("call_messages").insert({ call_id: callId, role: "system", content: `Inbound call from ${callerNumber} to ${dialedNumber}` });
+  logEvent({ businessId, callId, kind: "call", message: `Call from ${callerNumber} answered${ttsDegraded ? " (backup voice: the main voice is having trouble)" : ""}`, data: { twilioCallSid: params.CallSid || null, to: dialedNumber } });
   timer.mark("log_call");
 
   // No AI name in the greeting on purpose — this is an automated

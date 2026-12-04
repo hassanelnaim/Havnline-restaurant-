@@ -5,6 +5,7 @@ import { getBusinessTwilioAuthToken } from "@/lib/ai/context";
 import { validateTwilioSignature } from "@/lib/integrations/telephony/twilioProvider";
 import { getRequestUrl } from "@/lib/ai/twimlHelpers";
 import { sendOrderAttentionEmail } from "@/lib/notifications/account-email";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -37,7 +38,7 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const { data: order } = await admin
     .from("orders")
-    .select("id, business_id, payment_status, payment_link_sms_status, customer_name, phone, total_cents")
+    .select("id, business_id, call_id, payment_status, payment_link_sms_status, customer_name, phone, total_cents")
     .eq("id", orderId)
     .maybeSingle();
   if (!order) return new NextResponse("OK");
@@ -65,6 +66,17 @@ export async function POST(request: NextRequest) {
 
   // Only the report that actually recorded the failure emails the owner,
   // and only while the order is still unpaid.
+  if (updated && (failed || status === "delivered")) {
+    logEvent({
+      businessId: order.business_id,
+      callId: order.call_id,
+      level: failed ? "error" : "info",
+      kind: "text",
+      message: failed ? `Payment link text NOT delivered to ${order.phone || "the customer"}: ${errorText}` : `Payment link text delivered to ${order.phone || "the customer"}`,
+      data: { orderId },
+    });
+  }
+
   if (updated && failed && order.payment_status === "awaiting_payment") {
     await sendOrderAttentionEmail({
       businessId: order.business_id,

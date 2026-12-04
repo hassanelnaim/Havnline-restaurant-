@@ -949,7 +949,7 @@ async function confirm_and_place_order(
           await soft("record print error", admin.from("orders").update({ submit_error: queued.error }).eq("id", order.id));
         }
       }
-      return { success: true, order_id: order.id, total: totalCents / 100, cash: true, placed: true, sent_to_kitchen: printed };
+      return { success: true, order_id: order.id, total: totalCents / 100, cash: true, placed: true, sent_to_kitchen: printed, tablet_paired: Boolean(business.printer_app_paired_at) };
     }
 
     // Test channel: simulate a completed payment instead of touching

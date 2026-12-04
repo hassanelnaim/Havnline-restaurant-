@@ -6,6 +6,7 @@ import { getRequestUrl } from "@/lib/ai/twimlHelpers";
 import { sendPlatformAlert, settleWithin } from "@/lib/monitoring/platformAlert";
 import { forwardTargets, isForwardedLegReturning, dialNumbersXml } from "@/lib/ai/liveTransfer";
 import { getSiteUrl } from "@/lib/env";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -86,6 +87,13 @@ export async function POST(request: NextRequest) {
       return twiml(SORRY_ONLY);
     }
 
+    logEvent({
+      businessId: resolved?.businessId,
+      level: "error",
+      kind: "error",
+      message: `The main call handler failed for a call from ${from || "unknown"}: Twilio used the emergency path (error ${params.ErrorCode || "none given"})`,
+      data: { errorCode: params.ErrorCode || null, errorUrl: (params.ErrorUrl || "").slice(0, 200) || null, callSid: params.CallSid || null },
+    });
     // Tell the platform owner, throttled so an outage is one email.
     await settleWithin(
       sendPlatformAlert({

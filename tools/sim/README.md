@@ -22,6 +22,7 @@ everything once; afterwards:
 | `TTS_MODE=twilio ./start-app.sh` then `node fixes.mjs` | voice list and fallback voice, Twilio error webhook, ready times, allergy rule, one AI switch, 30s loop guard |
 | `node cash.mjs` | cash at pickup: card-or-cash on the call, ticket banner, tablet Paid in cash / No-show, card-only after a no-show, Settings limit and switch, nightly fee billing, menu Combo box |
 | `node menu-ui.mjs` | menu page: equal-size categories, add/edit panel (combo, sizes, add-ons, special price), delete, phone width; note_allergy finds tomato in a cheeseburger |
+| `node logs.mjs` | Admin > Restaurants > Logs: each call's timeline (turns, failed tools, noise, order, hang-up), filters, live mode, owner Report a problem (admin emailed), the morning report (one email, only when something went wrong), 30-day cleanup, and everything working before migration 055 |
 | `./sync-build.sh && ./start-app.sh` | rebuild after code changes |
 | `./reset-db.sh` | fresh database from `base-schema.sql` + all migrations |
 

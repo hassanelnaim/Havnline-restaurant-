@@ -93,6 +93,12 @@ export async function runNightlyCleanup(): Promise<CronJobOutcome> {
         return { error: { message: err instanceof Error ? err.message : String(err) }, count: null };
       }
     }],
+    // HavnLine's own logs (migration 055): kept 30 days. Before 055 there's no table; that's not a failure.
+    ["HavnLine logs older than 30 days", async () => {
+      const r = await admin.from("call_logs").delete({ count: "exact" }).lt("created_at", daysAgo(30));
+      if (r.error && /call_logs|relation|schema cache/i.test(r.error.message)) return { error: null, count: 0 };
+      return r;
+    }],
     ["texting consent records older than 4 years", () => admin.from("sms_consents").delete({ count: "exact" }).lt("consented_at", daysAgo(4 * 365 + 1))],
   ];
 

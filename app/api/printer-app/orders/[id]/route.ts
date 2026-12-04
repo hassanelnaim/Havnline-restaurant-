@@ -4,6 +4,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { authenticateDevice, MAX_PRINT_ATTEMPTS, PRINT_CLAIM_TIMEOUT_MS, printRetryDelayMs } from "@/lib/integrations/printer-app";
 import { sendOrderAttentionEmail } from "@/lib/notifications/account-email";
 import { dbErrorResult } from "@/lib/errors";
+import { logEvent } from "@/lib/monitoring/callLog";
+
+async function callOfJob(jobId: string, businessId: string): Promise<{ orderId: string | null; callId: string | null }> {
+  const admin = createAdminClient();
+  const { data: job } = await admin.from("printer_print_jobs").select("order_id").eq("id", jobId).eq("business_id", businessId).maybeSingle();
+  if (!job?.order_id) return { orderId: null, callId: null };
+  const { data: order } = await admin.from("orders").select("call_id").eq("id", job.order_id).maybeSingle();
+  return { orderId: job.order_id, callId: order?.call_id || null };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +51,8 @@ async function handlePOST(request: NextRequest, ctx: { params: Promise<{ id: str
       .eq("id", params.id)
       .eq("business_id", device.businessId);
     if (error) return NextResponse.json(dbErrorResult(error, "printer-app/orders/[id] POST", "Could not update that print job."), { status: 500 });
+    const where = await callOfJob(params.id, device.businessId);
+    logEvent({ businessId: device.businessId, callId: where.callId, kind: "kitchen", message: "Kitchen ticket printed", data: { orderId: where.orderId, jobId: params.id } });
     return NextResponse.json({ success: true });
   }
 
@@ -70,13 +81,16 @@ async function handlePOST(request: NextRequest, ctx: { params: Promise<{ id: str
       .update({ status: "pending", attempts, handed_out: 0, error: reason, claimed_at: new Date(retryAt - PRINT_CLAIM_TIMEOUT_MS).toISOString() })
       .eq("id", job.id);
     if (error) return NextResponse.json(dbErrorResult(error, "printer-app/orders/[id] POST", "Could not update that print job."), { status: 500 });
+    const where = await callOfJob(job.id, device.businessId);
+    logEvent({ businessId: device.businessId, callId: where.callId, level: "warn", kind: "kitchen", message: `Printer didn't print the ticket (try ${attempts} of ${MAX_PRINT_ATTEMPTS}): ${reason}. Trying again.`, data: { orderId: job.order_id, jobId: job.id } });
     return NextResponse.json({ success: true, willRetry: true });
   }
 
   const { error } = await admin.from("printer_print_jobs").update({ status: "failed", attempts, error: reason }).eq("id", job.id);
   if (error) return NextResponse.json(dbErrorResult(error, "printer-app/orders/[id] POST", "Could not update that print job."), { status: 500 });
 
-  const { data: order } = await admin.from("orders").select("customer_name, phone, total_cents").eq("id", job.order_id).maybeSingle();
+  const { data: order } = await admin.from("orders").select("customer_name, phone, total_cents, call_id").eq("id", job.order_id).maybeSingle();
+  logEvent({ businessId: device.businessId, callId: order?.call_id || null, level: "error", kind: "kitchen", message: `Kitchen ticket did NOT print after ${attempts} tries: ${reason}. Owner emailed.`, data: { orderId: job.order_id, jobId: job.id } });
   await admin.from("orders").update({ submit_error: `The kitchen printer didn't print this ticket: ${reason}` }).eq("id", job.order_id);
   await sendOrderAttentionEmail({
     businessId: device.businessId,

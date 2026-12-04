@@ -104,6 +104,8 @@ export function findAllergyMentions(allergy: string, items: MenuTextItem[]): All
 const NOT_AN_ALLERGEN = new Set(["anything", "nothing", "none", "it", "that", "this", "them", "stuff", "things", "everything"]);
 const LEAD_FILLER = /^(?:(?:yes|yeah|yep|yup|uh+|um+|so|well|actually|oh|ok|okay|sure|and|but)[\s,]+)+/;
 const WHO = /^(?:(?:i'?m|i am|i'?ve got|i have|we'?re|he'?s|she'?s|they'?re|my \w+(?:'s| is| has)|one of us is|someone is)\s+)?(?:(?:really|very|severely|super)\s+)?(?:allergic to\s+)?/;
+/** How an answer starts when the caller is adding to the order instead of answering the allergy question. */
+const ORDER_START = /^(?:(?:yes|yeah|oh|um+|uh+|and|also|plus|actually|wait)[\s,]+)*(?:a|an|one|two|three|four|five|six|another|one more|i'?ll (?:have|take|get|do)|i'?d like|i want|can i (?:also )?(?:get|have)|could i (?:also )?(?:get|have)|let me (?:also )?(?:get|have)|give me|add)\b/;
 const LEAD_WORDS = new Set(["the", "any", "all", "some", "just", "a", "an", "have", "has", "got", "with", "bad", "severe", "serious", "really", "very", "super", "my", "kind", "of", "like", "only", "s"]);
 const TAIL = /(?:\s+(?:please|too|also|as well|though|thanks|thank you))+$/;
 
@@ -148,6 +150,10 @@ export function allergyFromSpeech(speech: string, afterAllergyQuestion = false, 
   if (cant) { const a = cleanAllergen(cant[1]); if (a) return a; }
 
   if (afterAllergyQuestion) {
+    // "And a lobster thermidor", "one more fries", "can I also get a shake":
+    // the caller is still ordering, not naming an allergy (seen in the logs:
+    // an item that wasn't on the menu was noted as an allergy).
+    if (ORDER_START.test(t.trim())) return null;
     const bare = t.trim().replace(/[.!?]+$/, "").replace(LEAD_FILLER, "");
     if (/^(?:no|nope|nah|none|not really|nobody|no one|i don'?t|we don'?t|i'?m good|we'?re good|nothing)\b/.test(bare)) return null;
     if (/\b(?:not|never|isn'?t|aren'?t) allergic\b|\bno allerg/.test(bare)) return null;

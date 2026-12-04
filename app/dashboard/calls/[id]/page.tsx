@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { CallOutcomeBadge } from "@/components/dashboard/status-badges";
 import { TRANSCRIPT_RETENTION_DAYS } from "@/lib/maintenance/cleanup";
 import { formatDateTime, formatDuration } from "@/lib/format";
+import { ReportProblemButton } from "@/components/dashboard/report-problem";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,10 @@ export default async function CallDetailPage(props: { params: Promise<{ id: stri
             {call.phone} · {formatDateTime(call.started_at, timezone)} · {formatDuration(Math.round((call.duration_seconds || 0) / 60))}
           </p>
         </div>
-        <CallOutcomeBadge outcome={call.outcome} />
+        <div className="flex items-center gap-2">
+          <ReportProblemButton callId={call.id} />
+          <CallOutcomeBadge outcome={call.outcome} />
+        </div>
       </div>
 
       {call.escalation_reason && (

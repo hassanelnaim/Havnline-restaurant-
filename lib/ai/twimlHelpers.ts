@@ -15,6 +15,7 @@ import type { VoiceId } from "@/lib/database/types";
 import { getSiteUrl } from "@/lib/env";
 import { isTransientAiError } from "@/lib/ai/errors";
 import { toSpeech } from "@/lib/ai/speakable";
+import { logEvent } from "@/lib/monitoring/callLog";
 
 const SITE_URL = getSiteUrl();
 
@@ -209,6 +210,7 @@ export async function buildTurnResponseTwiml(
       // Marker: tells the escalation tool a transfer was already tried
       // on this call, and lets the voice webhook spot it coming back.
       await admin.from("call_messages").insert({ call_id: callId, role: "system", content: `${LIVE_TRANSFER_MARKER} ${transferTo}` });
+      logEvent({ businessId, callId, kind: "call", message: `Transferring the caller to the restaurant (${transferTo})` });
       const callerIdAttr = getMadeNumber ? ` callerId="${escapeXml(getMadeNumber)}"` : "";
       const dialStatusAction = withCallKey(`${SITE_URL}/api/webhooks/twilio/dial-status?callId=${callId}`, callId);
       return twiml(`<Response>
@@ -216,6 +218,7 @@ export async function buildTurnResponseTwiml(
   <Dial${callerIdAttr} timeout="20" action="${escapeXml(dialStatusAction)}" method="POST">${escapeXml(transferTo)}</Dial>
 </Response>`);
     }
+    logEvent({ businessId, callId, level: "warn", kind: "call", message: "The AI tried to transfer the call but there's no phone number to transfer to" });
   }
 
   const gatherAction = gatherActionUrl(callId, result.turnCount);
@@ -235,6 +238,7 @@ export async function buildTurnResponseTwiml(
   // The AI said goodbye: say it and hang up now, not after 15 seconds of
   // silence and an "Are you still there?".
   if (isClosingReply(result.reply)) {
+    logEvent({ businessId, callId, kind: "call", message: "The AI said goodbye: hung up" });
     return twiml(`<Response>
   ${sayLine(voice, result.reply, businessId)}
   <Hangup/>
@@ -264,6 +268,7 @@ export async function buildTurnResponseTwiml(
 export async function errorFallbackTwiml(businessId: string, callId: string, voice: VoiceSelection, err: unknown): Promise<Response> {
   console.error(`AI turn failed for call ${callId}:`, err);
   const admin = createAdminClient();
+  const errText = (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 400);
 
   // Started now so it runs alongside the database work below; awaited
   // (briefly) before each return so serverless doesn't cut it off.
@@ -301,6 +306,7 @@ export async function errorFallbackTwiml(businessId: string, callId: string, voi
         .from("call_messages")
         .insert({ call_id: callId, role: "system", content: `AI turn error (recovered by re-prompting): ${err instanceof Error ? err.message : String(err)}` });
 
+      logEvent({ businessId, callId, level: "warn", kind: "error", message: `The AI had a hiccup (${errText}): asked the caller to say it again` });
       const gatherAction = gatherActionUrl(callId);
       await settleWithin(ownerAlert, 1500);
       return twiml(`<Response>
@@ -321,6 +327,7 @@ export async function errorFallbackTwiml(businessId: string, callId: string, voi
     .from("call_messages")
     .insert({ call_id: callId, role: "system", content: `AI turn error: ${err instanceof Error ? err.message : String(err)}` });
 
+  logEvent({ businessId, callId, level: "error", kind: "error", message: `The AI failed mid-call (${errText}): caller told someone will follow up, owner emailed` });
   const { sendEscalationEmail } = await import("@/lib/notifications/escalation-email");
   runAfterResponse("escalation email", sendEscalationEmail(businessId, callId));
   await settleWithin(ownerAlert, 1500);
