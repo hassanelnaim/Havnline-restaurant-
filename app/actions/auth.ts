@@ -7,9 +7,29 @@ import { checkRateLimit, getClientIp, isRateLimited, recordRateLimitHit } from "
 import { createAdminClient } from "@/lib/supabase/admin";
 import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/legal/versions";
 import { getSiteUrl } from "@/lib/env";
-import { CAPTCHA_MISSING, captchaEnabled, captchaTokenFrom, isCaptchaError } from "@/lib/security/captcha";
+import { CAPTCHA_MISSING, CAPTCHA_REJECTED, captchaEnabled, captchaTokenFrom, isCaptchaError } from "@/lib/security/captcha";
+import { sendPlatformAlert, settleWithin } from "@/lib/monitoring/platformAlert";
+
 import { canonicalEmail, emailProblem, honeypotTripped } from "@/lib/security/signupGuard";
-import { sendPlatformAlert } from "@/lib/monitoring/platformAlert";
+
+/** Supabase turned down a token we did send. Once is a stale page; every time means the keys don't match, so tell the admin. */
+async function captchaRejected(where: string, message: string): Promise<void> {
+  console.error(`[auth] Supabase rejected the security check on ${where}: ${message}`);
+  await settleWithin(
+    sendPlatformAlert({
+      key: "captcha-rejected",
+      subject: "HavnLine: Supabase is rejecting the log-in security check",
+      heading: "The security check is being rejected",
+      intro: "Someone passed the Cloudflare check on the site, but Supabase refused it. If this keeps happening nobody can log in or sign up: check that the Turnstile secret key in Supabase (Authentication → Attack Protection) belongs to the same Cloudflare widget as NEXT_PUBLIC_TURNSTILE_SITE_KEY in Vercel, or turn CAPTCHA protection off there for now.",
+      rows: [
+        { label: "Form", value: where },
+        { label: "Supabase said", value: message.slice(0, 300) },
+      ],
+      throttleMinutes: 60,
+    }),
+    2500
+  );
+}
 
 /** Where account email links land (app/auth/confirm/route.ts). */
 const confirmUrl = (next: string) => `${getSiteUrl()}/auth/confirm?next=${encodeURIComponent(next)}`;
@@ -84,8 +104,11 @@ export async function signUpAction(formData: FormData) {
     const message = isDuplicateEmail
       ? "If that email doesn't already have an account, check your inbox to finish signing up. Already have one? Try signing in instead."
       : isCaptchaError(error.message)
-        ? CAPTCHA_MISSING
+        ? captchaToken
+          ? CAPTCHA_REJECTED
+          : CAPTCHA_MISSING
         : error.message;
+    if (isCaptchaError(error.message) && captchaToken) await captchaRejected("sign-up", error.message);
     redirect(`/signup?error=${encodeURIComponent(message)}`);
   }
 
@@ -186,7 +209,8 @@ export async function signInAction(formData: FormData) {
   if (error) {
     // A failed bot check isn't a wrong password; don't count it against the account.
     if (isCaptchaError(error.message)) {
-      redirect(`/login?error=${encodeURIComponent(CAPTCHA_MISSING)}&email=${encodeURIComponent(normalizedEmail)}`);
+      if (captchaToken) await captchaRejected("log-in", error.message);
+      redirect(`/login?error=${encodeURIComponent(captchaToken ? CAPTCHA_REJECTED : CAPTCHA_MISSING)}&email=${encodeURIComponent(normalizedEmail)}`);
     }
     if (normalizedEmail) {
       await Promise.all([recordRateLimitHit(`login_fail:${normalizedEmail}:${ip}`), recordRateLimitHit(`login_fail:${normalizedEmail}`)]);

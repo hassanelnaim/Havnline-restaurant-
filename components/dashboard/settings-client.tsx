@@ -23,6 +23,7 @@ import {
 } from "@/app/actions/business";
 import { updateProfileNameAction, updateEmailAction, updatePasswordAction } from "@/app/actions/profile";
 import { Turnstile } from "@/components/auth/turnstile";
+import { captchaEnabled } from "@/lib/security/captcha";
 import { RESTAURANT_TYPES } from "@/lib/restaurant-types";
 import { upcomingHolidays } from "@/lib/business/holidays";
 
@@ -540,7 +541,7 @@ export function SettingsClient({
               <Label htmlFor="email">Email</Label>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <Input id="email" type="email" className="max-w-sm" value={email} onChange={(e) => setEmail(e.target.value)} />
-                <Button variant="outline" size="sm" onClick={() => saveAccount("email")} disabled={isPending || email === profile.email || !currentPassword}>Change email</Button>
+                <Button variant="outline" size="sm" onClick={() => saveAccount("email")} disabled={isPending || email === profile.email || !currentPassword || (captchaEnabled() && !captchaToken)}>Change email</Button>
               </div>
               {accountMsg?.field === "email" && <p className={cn("mt-1.5 text-[12px]", accountMsg.ok ? "text-success" : "text-danger")}>{accountMsg.text}</p>}
             </div>
@@ -548,7 +549,7 @@ export function SettingsClient({
               <Label htmlFor="new-password">New password</Label>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <Input id="new-password" type="password" className="max-w-sm" placeholder="At least 8 characters" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-                <Button variant="outline" size="sm" onClick={() => saveAccount("password")} disabled={isPending || newPassword.length === 0 || !currentPassword}>Update password</Button>
+                <Button variant="outline" size="sm" onClick={() => saveAccount("password")} disabled={isPending || newPassword.length === 0 || !currentPassword || (captchaEnabled() && !captchaToken)}>Update password</Button>
                 {accountMsg?.field === "password" && (accountMsg.ok ? <Saved show text={accountMsg.text} /> : <span className="text-[12px] text-danger">{accountMsg.text}</span>)}
               </div>
             </div>

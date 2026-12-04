@@ -22,7 +22,10 @@ export function captchaTokenFrom(formData: FormData): string | undefined {
   return token || undefined;
 }
 
-export const CAPTCHA_MISSING = "Please complete the security check, then try again.";
+export const CAPTCHA_MISSING = "The security check hadn't finished yet. Wait a moment, then try again.";
+
+/** Supabase turned down a token the form did send: usually the secret key in Supabase doesn't match the site key. */
+export const CAPTCHA_REJECTED = "The security check didn't go through. Reload the page and try again.";
 
 /** Supabase's wording for a missing, used or expired token, turned into something a person can act on. */
 export function isCaptchaError(message: string): boolean {
