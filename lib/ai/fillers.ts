@@ -201,5 +201,22 @@ export function isFarewell(text: string): boolean {
 export const CALL_CAP_LINE = "We've been on the line for a while, so I'm going to wrap up here. If you still need anything, please call us back. Goodbye.";
 /** After 15 seconds of silence: one check before saying goodbye. */
 export const STILL_THERE_LINE = "Are you still there?";
+
+/**
+ * What to say when nothing was heard. After a question, ask that question
+ * again ("Sorry, I didn't catch that. Is it okay to text you a payment
+ * link?"): a quiet "yeah" the line missed is then simply said again, and
+ * the answer goes to the question that was really asked. "Are you still
+ * there?" is only for silence after a line that asked nothing. (On Dec 5 a
+ * missed yes to the texting question became "Yes, I'm still here", which
+ * isn't a yes to being texted, so the caller had to be asked twice.)
+ */
+export function silenceLine(lastAiLine: string | null | undefined): string {
+  const text = (lastAiLine || "").trim();
+  const sentences = text.match(/(?:[^.!?]|\.(?=\d))+[.!?]*/g) || [];
+  const question = [...sentences].reverse().map((s) => s.trim()).find((s) => s.endsWith("?"));
+  if (!question || question.length > 220 || question === STILL_THERE_LINE || /didn'?t catch that/i.test(question)) return STILL_THERE_LINE;
+  return `Sorry, I didn't catch that. ${question}`;
+}
 export const ALREADY_ON_LINE_LINE = "It looks like you're already on another call with us. Please finish that one first. Goodbye.";
 export const TURN_RETRY_LINE = "Sorry, could you say that one more time?";

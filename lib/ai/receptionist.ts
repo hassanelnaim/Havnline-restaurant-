@@ -6,7 +6,8 @@ import { amountsIn, correctPrices, knownPrices } from "./priceCheck";
 import { unsureNote } from "./noise";
 import { claimNote, claimedItems, orderLines, unbackedClaims } from "./orderClaims";
 import { logEvent, quote, toolOutcome } from "@/lib/monitoring/callLog";
-import { allergiesOnCall, allergyFromSpeech, askedAboutAllergy, findAllergyMentions, headsUpLine, unsaidMentions, type AllergyMention } from "./allergyCheck";
+import { allergiesOnCall, allergyFirstReply, allergyFromSpeech, askedAboutAllergy, findAllergyMentions, headsUpLine, unsaidMentions, type AllergyMention } from "./allergyCheck";
+import { allergyQuestionDone } from "./tools";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { loadCurrentOrder } from "./orderState";
 import { encodeToolCalls, decodeToolCalls, waitForTurnReply } from "./turnRecord";
@@ -300,6 +301,10 @@ export async function handleTurn(
     // note_allergy or left the warning out of its reply.
     result = await ensureAllergyHandled(result, allergyThisTurn, toolCtx);
 
+    // The allergy question comes before the name and payment, not after
+    // (lib/ai/allergyCheck.ts allergyFirstReply).
+    if (channel === "phone" && !allergyThisTurn) result = await ensureAllergyAskedFirst(result, toolCtx);
+
     // Every price the caller is about to hear is checked against the real
     // ones (lib/ai/priceCheck.ts); a wrong one is fixed or left out.
     result = await ensurePricesRight(result, toolCtx);
@@ -458,6 +463,22 @@ async function ensurePricesRight(result: RunTurnResult, toolCtx: ToolContext): P
   } catch (err) {
     console.error("[price check] failed; reply left as is:", err);
     logEvent({ businessId: toolCtx.businessId, callId: toolCtx.callId, level: "error", kind: "error", message: `Price check failed: ${String((err as Error)?.message || err).slice(0, 200)}` });
+    return result;
+  }
+}
+
+async function ensureAllergyAskedFirst(result: RunTurnResult, toolCtx: ToolContext): Promise<RunTurnResult> {
+  try {
+    const swapped = allergyFirstReply(result.reply);
+    if (!swapped) return result;
+    if (result.toolCalls.some((t) => t.name === "confirm_and_place_order" && (t.result as { success?: boolean } | null)?.success)) return result;
+    if (await allergyQuestionDone(toolCtx)) return result;
+    const lines = await orderLines(toolCtx.callId, toolCtx.context.menu);
+    if (!lines || lines.length === 0) return result;
+    logEvent({ businessId: toolCtx.businessId, callId: toolCtx.callId, level: "warn", kind: "allergy", message: "AI went on to the name or payment without asking about allergies: asked it first", data: { reply: result.reply } });
+    return { ...result, reply: swapped };
+  } catch (err) {
+    console.error("[allergy first] check failed; reply left as is:", err);
     return result;
   }
 }

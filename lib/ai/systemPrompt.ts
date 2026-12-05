@@ -66,7 +66,7 @@ export function buildSystemPrompt(ctx: BusinessContext, channel: "test" | "phone
           const sized = item.modifier_groups.some(isSizeGroup);
           const unpriced = !item.modifier_groups.some(isSizeGroup) && item.price_cents === 0 && !item.special_price_cents;
           const basePriceText = unpriced
-            ? "price not set yet (don't add this item: tell the caller you can't take it over the phone right now, and offer something else)"
+            ? "price not set yet (don't add this item. Only if the caller asks for this exact item, tell them you can't take it over the phone right now and offer something else. Never bring up missing prices otherwise, not even when they ask for something with a similar name)"
             : sized
             ? `price depends on size (see sizes below)${schedule ? `, smallest size $${currentPrice.toFixed(2)} right now (${schedule})` : ""}`
             : schedule

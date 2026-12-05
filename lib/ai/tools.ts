@@ -1069,9 +1069,9 @@ async function confirm_and_place_order(
 }
 
 const TEXT_CONSENT_NOT_ASKED_REASON =
-  "You haven't asked the caller yet whether you can text them, so nothing was sent and the order isn't placed. Ask them now, in these words: \"Your order won't go through until it's paid. Is it okay to text you a payment link at the number you're calling from?\" Wait for a clear yes, then call confirm_and_place_order again with text_consent: true. If they say no, explain that paying by the texted link is the only way to place a phone order here, and offer to have someone from the restaurant call them back (escalate_to_human).";
+  "You haven't asked the caller yet whether you can text them, so nothing was sent and the order isn't placed. Ask them now, plainly, with no apology and no explanation of why you're asking, in these words: \"Your order won't go through until it's paid. Is it okay to text you a payment link at the number you're calling from?\" Wait for a clear yes, then call confirm_and_place_order again with text_consent: true. If they say no, explain that paying by the texted link is the only way to place a phone order here, and offer to have someone from the restaurant call them back (escalate_to_human).";
 const TEXT_CONSENT_NO_YES_REASON =
-  "The caller hasn't clearly said yes to being texted, so nothing was sent and the order isn't placed. If they're unsure, ask again: \"Is it okay to text you a payment link at the number you're calling from?\" Only with a clear yes, call confirm_and_place_order again with text_consent: true. If they said no, explain that paying by the texted link is the only way to place a phone order here, and offer a callback from the restaurant (escalate_to_human).";
+  "The caller hasn't clearly said yes to being texted, so nothing was sent and the order isn't placed. Ask again, plainly, with no apology and no explanation of why you're asking: \"Is it okay to text you a payment link at the number you're calling from?\" Only with a clear yes, call confirm_and_place_order again with text_consent: true. If they said no, explain that paying by the texted link is the only way to place a phone order here, and offer a callback from the restaurant (escalate_to_human).";
 const TEXT_CONSENT_REASON =
   "Before placing the order, ask the caller if it's okay to text the payment link to the number they're calling from (or the number they gave), and wait for a clear yes. Then call confirm_and_place_order again with text_consent: true. If they say no, explain that paying by the texted link is the only way to place a phone order here, and offer to have someone from the restaurant call them back (escalate_to_human).";
 
@@ -1092,7 +1092,7 @@ const ALLERGY_FIRST_REASON =
   "Nothing was placed yet: the allergy question hasn't been asked on this call. Ask it now, in one short line: \"Before I put that in, does anyone have a food allergy the kitchen should know about?\" If they name one, call note_allergy. Then place the order (you don't need to read the whole order back again).";
 
 /** True once the allergy question was asked on this call, or the caller already talked about allergies. */
-async function allergyQuestionDone(ctx: ToolContext): Promise<boolean> {
+export async function allergyQuestionDone(ctx: ToolContext): Promise<boolean> {
   if (ctx.callerAllergies?.length) return true;
   if (/allerg/i.test(ctx.recentWords?.lastAssistant || "")) return true;
   if ((ctx.recentWords?.customer || []).some((w) => /allerg|can'?t eat/i.test(w))) return true;

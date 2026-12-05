@@ -200,3 +200,28 @@ export function headsUpLine(mentions: AllergyMention[], opts: { ask?: boolean } 
     ? `Heads up, the menu says ${list}, so I can leave it off or change it if you'd like.`
     : `Heads up, the menu says ${list}. Want me to leave it off or change it?`;
 }
+
+/** The allergy question asked in code when the AI skipped it. */
+export const ALLERGY_FIRST_LINE = "Before we finish up, does anyone have a food allergy the kitchen should know about?";
+
+/** A question that moves on to the name or payment: the allergy question belongs before it. */
+const WRAP_UP_QUESTION =
+  /\b(name for (?:the|your|this) order|(?:get|have|take) (?:a|your) name|what(?:'s| is) your name|who(?:'s| is) (?:the order|it) for|pay(?:ing)? (?:by|with) card|card (?:now|or)|or cash|cash (?:when|at) (?:you )?pick|text you (?:a|the) (?:payment )?link|payment link)\b/i;
+
+/**
+ * On a phone call the allergy question comes before the name and payment.
+ * On Dec 5 the AI skipped it, asked for card or cash and to text the link,
+ * and only got stopped when placing the order: the caller then heard the
+ * allergy question and the texting question all over again. When a reply
+ * moves on to the name or payment first, its question is swapped for the
+ * allergy question (whatever came before it, like "Thanks, Sam.", stays);
+ * the AI carries on with the name or payment on the next turn.
+ * Returns the new reply, or null when nothing needs to change.
+ */
+export function allergyFirstReply(reply: string): string | null {
+  const sentences = reply.match(/(?:[^.!?]|\.(?=\d))+[.!?]*\s*/g) || [reply];
+  const at = sentences.findIndex((s) => s.trim().endsWith("?") && WRAP_UP_QUESTION.test(s));
+  if (at < 0) return null;
+  const before = sentences.slice(0, at).join("").trim();
+  return `${before ? before + " " : ""}${ALLERGY_FIRST_LINE}`;
+}

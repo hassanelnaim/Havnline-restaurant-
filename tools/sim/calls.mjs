@@ -96,9 +96,9 @@ export async function callScenarios(R) {
     problems(c);
     const lines = await said(c);
     check(c.ended === "ai_hung_up", "AI should hang up after repeated silence, ended=" + c.ended);
-    // One check-in ("Are you still there?"), then goodbye: two silent listens, not three.
+    // One check-in (the last question again, or "Are you still there?"), then goodbye: two silent listens, not three.
     check(c.transcript.filter((t) => t.who === "caller").length === 2, "silent listens before hanging up: " + c.transcript.filter((t) => t.who === "caller").length);
-    check(c.transcript.filter((t) => t.who === "ai" && /still there/i.test(t.text)).length === 1, "should ask \"Are you still there?\" exactly once");
+    check(c.transcript.filter((t) => t.who === "ai" && /still there|didn't catch that/i.test(t.text)).length === 1, "should check in exactly once");
     check((await orderFor(c.callSid)) == null, "no order for a silent call");
     note("ended " + c.ended);
   });

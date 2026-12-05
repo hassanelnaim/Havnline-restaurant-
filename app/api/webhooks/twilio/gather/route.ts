@@ -8,7 +8,7 @@ import { validateTwilioSignature } from "@/lib/integrations/telephony/twilioProv
 import { twiml, escapeXml, getLastAiTurn, getContextualFiller, sayLine, getRequestUrl, gatherActionUrl, readSeqParam, readMissParam, speechGatherOpen, letCallerInterrupt } from "@/lib/ai/twimlHelpers";
 import { NOISE_CONFIDENCE, isLikelyNoise, menuWords, parseConfidence } from "@/lib/ai/noise";
 import { loadBusinessContext } from "@/lib/ai/context";
-import { isFarewell, saysGoodbye, POST_ORDER_GOODBYE, CALL_CAP_LINE, STILL_THERE_LINE } from "@/lib/ai/fillers";
+import { isFarewell, saysGoodbye, POST_ORDER_GOODBYE, CALL_CAP_LINE, STILL_THERE_LINE, silenceLine } from "@/lib/ai/fillers";
 import { warmResponse } from "@/lib/ai/warmup";
 import { createTimer, shortId, type Timer } from "@/lib/monitoring/timing";
 import { getSiteUrl } from "@/lib/env";
@@ -94,10 +94,11 @@ async function handleGather(request: NextRequest, callId: string, timer: Timer) 
   <Hangup/>
 </Response>`);
     }
-    logEvent({ businessId: call.business_id, callId, kind: "noise", message: "Heard nothing: asked if they're still there" });
+    const again = silenceLine(lastAiTurn.content);
+    logEvent({ businessId: call.business_id, callId, kind: "noise", message: again === STILL_THERE_LINE ? "Heard nothing: asked if they're still there" : `Heard nothing: asked again ${quote(again)}` });
     return twiml(`<Response>
   ${speechGatherOpen(gatherActionUrl(callId, seq, missed + 1), 15, { retryOnSilence: true, businessId: call.business_id })}
-    ${sayLine(voice, STILL_THERE_LINE, call.business_id)}
+    ${sayLine(voice, again, call.business_id)}
   </Gather>
   ${sayLine(voice, "I'm not able to hear you — please call back. Goodbye.", call.business_id)}
   <Hangup/>
